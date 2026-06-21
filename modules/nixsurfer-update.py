@@ -1,0 +1,160 @@
+"""nixsurfer-update — login-triggered, consented system update (the user-facing half).
+
+Runs as the user at every GNOME login, and manually from any terminal. It owns the UX:
+a boot-settle countdown (kills the startup race), a network gate, the consent prompt,
+and surfacing the build via nix-output-monitor. Every PRIVILEGED step — the git pull with
+the read-only deploy key, the build/activate/rollback, the fleet-logs ledger — runs in the
+root wrapper `nixsurfer-update-priv`, invoked passwordlessly via sudo. (ADR-0003/0004.)
+
+Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
+the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+
+from rich.console import Console
+from rich.panel import Panel
+from rich.live import Live
+from rich.progress_bar import ProgressBar
+from rich.prompt import Confirm
+from rich.spinner import Spinner
+from rich.table import Table
+from rich.text import Text
+
+PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
+SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
+NET_TIMEOUT = 300
+
+console = Console()
+
+
+# ── primitives ────────────────────────────────────────────────────────────────
+def box(text, title="nixsurfer", border="cyan") -> Panel:
+    body = text if isinstance(text, Text) else Text.from_markup(text)
+    return Panel(body, title=f"[bold]{title}[/]", title_align="left",
+                 border_style=border, padding=(0, 1))
+
+
+def row_panel(glyph, msg: str, title: str, border: str) -> Panel:
+    t = Table.grid(padding=(0, 2))
+    t.add_column(width=1)
+    t.add_column()
+    t.add_row(glyph, Text(msg, style="dim"))
+    return Panel(t, title=f"[bold]{title}[/]", title_align="left", border_style=border, padding=(0, 1))
+
+
+def bye(code: int = 0, hold: int = 3) -> None:
+    """Close after a short pause — never block on input (kgx autostart breaks `read`)."""
+    if console.is_terminal:
+        time.sleep(hold)
+    sys.exit(code)
+
+
+def priv(*args: str, capture: bool = True):
+    """`sudo -n nixsurfer-update-priv <args>`. capture=False inherits the tty (for nom)."""
+    cmd = ["sudo", "-n", PRIV, *args]
+    if not capture:
+        return subprocess.run(cmd).returncode, "", ""
+    p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return p.returncode, p.stdout, p.stderr
+
+
+# ── stages ────────────────────────────────────────────────────────────────────
+def settle(seconds: int) -> None:
+    """Boxed boot-settle bar — let the session/network finish coming up before we poke them."""
+    with Live(console=console, refresh_per_second=12.5, transient=True) as live:
+        for s in range(seconds, 0, -1):
+            bar = ProgressBar(total=seconds, completed=seconds - s, width=24, complete_style="cyan")
+            t = Table.grid(padding=(0, 2))
+            t.add_column()
+            t.add_column()
+            t.add_row(bar, Text(f"{s:2d}s  letting the system settle", style="dim"))
+            live.update(box(t, "startup", "cyan"))
+            time.sleep(1)
+    console.print(box(Text("✓ settled", style="green"), "startup", "green"))
+
+
+def wait_online(timeout: int) -> bool:
+    spin = Spinner("dots", style="cyan")
+    end = time.monotonic() + timeout
+    with Live(console=console, refresh_per_second=12.5, transient=True) as live:
+        while time.monotonic() < end:
+            if subprocess.run(["systemctl", "is-active", "--quiet", "network-online.target"]).returncode == 0:
+                console.print(box(Text("✓ online", style="green"), "network", "green"))
+                return True
+            left = int(end - time.monotonic())
+            live.update(row_panel(spin, f"waiting for the network… ({left}s left)", "network", "cyan"))
+            time.sleep(2)
+    console.print(box(Text("✗ still offline after 5 min — skipping this check", style="yellow"), "network", "yellow"))
+    return False
+
+
+def check():
+    """Returns ('uptodate'|'update'|'error', short_rev, subject)."""
+    spin = Spinner("dots", style="cyan")
+    with Live(row_panel(spin, "checking for updates…", "nixsurfer", "cyan"),
+              console=console, refresh_per_second=12.5, transient=True):
+        rc, out, err = priv("check")  # blocks; Live's refresh thread animates the spinner
+    if rc == 0:
+        return "uptodate", out.strip().split()[-1] if out.strip() else "", ""
+    if rc == 10:
+        line = next((ln for ln in out.splitlines() if ln.startswith("UPDATE-AVAILABLE")), "")
+        f = line.split("\t")
+        return "update", (f[1] if len(f) > 1 else "?"), (f[2] if len(f) > 2 else "")
+    for ln in (err.strip().splitlines()[-3:] if err.strip() else []):
+        console.print(f"  [dim]{ln}[/]")
+    return "error", "", ""
+
+
+# ── main ──────────────────────────────────────────────────────────────────────
+def main() -> None:
+    console.print(box(Text.from_markup("[bold]nixsurfer[/] · system update"), "·", "magenta"))
+
+    settle(SETTLE_SECS)
+    if not wait_online(NET_TIMEOUT):
+        bye(0)
+
+    status, short, subject = check()
+
+    if status == "uptodate":
+        console.print(box(f"[green]✓ already up to date[/]   [dim]{short}[/]", "nixsurfer", "green"))
+        bye(0)
+    if status == "error":
+        console.print(box("[red]update check failed[/] — see the messages above; will retry next login",
+                          "nixsurfer", "red"))
+        bye(1, hold=10)
+
+    # status == "update"
+    console.print(box(f"update available   [bold]{short}[/]\n[dim]{subject}[/]", "nixsurfer", "yellow"))
+    if not Confirm.ask("  Install now?", default=True, console=console):
+        console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
+        bye(0)
+
+    console.rule("[bold]building & activating[/]")
+    rc, _, _ = priv("apply", capture=False)  # inherits the tty → live nom build view + activation
+    console.rule()
+
+    if rc == 0:
+        console.print(box("[green]✓ done — system updated[/]", "nixsurfer", "green"))
+        bye(0)
+    if rc == 2:
+        console.print(box("[bold]a new kernel was staged[/] — a reboot is needed to load it", "nixsurfer", "cyan"))
+        if Confirm.ask("  Reboot now?", default=True, console=console):
+            priv("reboot", capture=False)
+        else:
+            console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
+            bye(0)
+    else:
+        console.print(box("[red]✗ update did not complete[/] — the previous generation is still active "
+                          "(details above and in the fleet log)", "nixsurfer", "red"))
+        bye(1, hold=15)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit(130)
