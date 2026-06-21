@@ -1,0 +1,165 @@
+# modules/nextcloud-mount.nix — on-demand Nextcloud for the fleet (rclone VFS).
+#
+# The fleet's laptops have tiny disks (nixsurfer 128 GB, meglaptop 64 GB) but their owners'
+# Nextcloud accounts run to hundreds of GB / terabytes. Full sync is impossible and selective
+# sync needs a human to babysit what's synced, so we mount the account ON DEMAND with rclone:
+# the whole tree is browsable, files download only when opened, and a size-capped LRU VFS cache
+# evicts what hasn't been touched — nobody ever manages disk space. (Handover for the server
+# side: docs/handover-manamesh-thumbnails.md.)
+#
+# Two user-session pieces (run as cfg.user, scoped via ConditionUser so the gdm/root user
+# managers skip them):
+#   • nextcloud-mount     — rclone mount of the WebDAV remote, --vfs-cache-mode full, capped.
+#   • nextcloud-progress  — watches rclone --rc and shows a zenity dialog for big (>= thresholdMB)
+#                           on-demand downloads, so opening a video isn't a silent spinner
+#                           (modules/nextcloud-progress.py).
+#
+# Thumbnails are a SEPARATE follow-up: GNOME runs thumbnailers under bubblewrap with --unshare-all
+# (no network, not even localhost, and no access to the file/secret), so a preview-fetching
+# thumbnailer can't run there. The fix is a cache populator built against live server previews.
+# Until it lands we set Nautilus image thumbnails to "never" so browsing a photo/video folder on
+# the on-demand mount can't quietly download every file.
+{ config, lib, pkgs, ... }:
+
+let
+  cfg = config.nixsurfer.nextcloud;
+
+  davUrl = "${cfg.serverUrl}/remote.php/dav/files/${cfg.username}/";
+
+  # ExecStartPre: verify the secret, ensure the mountpoint, and render rclone.conf into the
+  # unit's RuntimeDirectory (tmpfs, 0700) with the app-password obscured into rclone's format.
+  mountPrep = pkgs.writeShellApplication {
+    name = "nextcloud-mount-prep";
+    runtimeInputs = with pkgs; [ rclone coreutils ];
+    text = ''
+      pwfile="${cfg.passwordFile}"
+      if [ ! -r "$pwfile" ]; then
+        echo "nextcloud-mount: app-password file $pwfile is missing or unreadable" >&2
+        echo "  stage it (mode 600, owned by ${cfg.user}) — see ADR-0006." >&2
+        exit 1
+      fi
+      mkdir -p "$HOME/${cfg.mountName}"
+      umask 077
+      # shellcheck disable=SC2154  # RUNTIME_DIRECTORY is provided by systemd (RuntimeDirectory=)
+      conf="$RUNTIME_DIRECTORY/rclone.conf"
+      pass="$(rclone obscure "$(cat "$pwfile")")"
+      {
+        echo "[nextcloud]"
+        echo "type = webdav"
+        echo "url = ${davUrl}"
+        echo "vendor = nextcloud"
+        echo "user = ${cfg.username}"
+        echo "pass = $pass"
+      } > "$conf"
+    '';
+  };
+
+  # The progress-dialog watcher (Python, stdlib only); zenity comes from the unit's PATH.
+  nextcloud-progress = pkgs.writers.writePython3Bin "nextcloud-progress" {
+    flakeIgnore = [ "E501" "E121" "E123" "E126" "E226" "E24" "E704" "W503" "W504" ];
+  } (builtins.readFile ./nextcloud-progress.py);
+
+in {
+  options.nixsurfer.nextcloud = {
+    enable = lib.mkEnableOption "the on-demand Nextcloud mount (rclone VFS) for the fleet user";
+
+    user = lib.mkOption {
+      type = lib.types.str; default = "daniel";
+      description = "Local user whose graphical session runs the mount + progress dialog.";
+    };
+    username = lib.mkOption {
+      type = lib.types.str; default = "daniel";
+      description = "Nextcloud account name (WebDAV path + auth).";
+    };
+    serverUrl = lib.mkOption {
+      type = lib.types.str; default = "https://nextcloud.manamesh.org";
+      description = "Nextcloud base URL (no trailing slash).";
+    };
+    mountName = lib.mkOption {
+      type = lib.types.str; default = "Nextcloud";
+      description = "Folder under the user's home where the account is mounted.";
+    };
+    passwordFile = lib.mkOption {
+      type = lib.types.str; default = "/etc/nixsurfer/nextcloud-app-pw";
+      description = ''
+        App-password file (NOT the account password), staged out-of-band (ADR-0006), mode 600
+        owned by cfg.user. Mint one in Nextcloud → Security → Devices & sessions.
+      '';
+    };
+    cacheMaxSize = lib.mkOption {
+      type = lib.types.str; default = "40G";
+      description = "Hard cap on the local VFS cache (LRU eviction). MUST stay below free disk.";
+    };
+    cacheMaxAge = lib.mkOption {
+      type = lib.types.str; default = "720h";
+      description = "Evict cached files untouched this long (generous; the size cap is the real limiter).";
+    };
+    dirCacheTime = lib.mkOption {
+      type = lib.types.str; default = "5m";
+      description = "Directory-listing cache time — the window a server-side change takes to appear (WebDAV has no push).";
+    };
+    rcAddr = lib.mkOption {
+      type = lib.types.str; default = "127.0.0.1:5572";
+      description = "Localhost address for rclone's remote-control API (read by the progress watcher).";
+    };
+    thresholdMB = lib.mkOption {
+      type = lib.types.int; default = 16;
+      description = "Show the progress dialog only for downloads at/above this size.";
+    };
+  };
+
+  config = lib.mkIf cfg.enable {
+    environment.systemPackages = with pkgs; [ rclone fuse3 zenity ];
+
+    systemd.user.services.nextcloud-mount = {
+      description = "On-demand Nextcloud mount (rclone VFS)";
+      wantedBy = [ "default.target" ];
+      unitConfig.ConditionUser = cfg.user;   # only the fleet user — skip gdm/root user managers
+      serviceConfig = {
+        Type = "simple";   # rclone stays in the foreground; the progress watcher self-retries the rc API
+        RuntimeDirectory = "nextcloud-mount";   # /run/user/UID/nextcloud-mount (tmpfs)
+        RuntimeDirectoryMode = "0700";
+        # /run/wrappers/bin first for the setuid fusermount3 (unprivileged FUSE mount).
+        Environment = [ "PATH=/run/wrappers/bin:/run/current-system/sw/bin" ];
+        ExecStartPre = "${mountPrep}/bin/nextcloud-mount-prep";
+        ExecStart = lib.concatStringsSep " " [
+          "${pkgs.rclone}/bin/rclone mount nextcloud: %h/${cfg.mountName}"
+          "--config %t/nextcloud-mount/rclone.conf"
+          "--vfs-cache-mode full"
+          "--vfs-cache-max-size ${cfg.cacheMaxSize}"
+          "--vfs-cache-max-age ${cfg.cacheMaxAge}"
+          "--vfs-cache-poll-interval 1m"
+          "--dir-cache-time ${cfg.dirCacheTime}"
+          "--rc --rc-addr ${cfg.rcAddr} --rc-no-auth"
+          "--umask 077"
+          "--log-level INFO"
+        ];
+        ExecStop = "-${pkgs.fuse3}/bin/fusermount3 -uz %h/${cfg.mountName}";
+        Restart = "on-failure";
+        RestartSec = "10s";
+      };
+    };
+
+    systemd.user.services.nextcloud-progress = {
+      description = "Progress dialog for large Nextcloud on-demand downloads";
+      after = [ "nextcloud-mount.service" ];
+      wants = [ "nextcloud-mount.service" ];
+      partOf = [ "graphical-session.target" ];
+      wantedBy = [ "graphical-session.target" ];
+      unitConfig.ConditionUser = cfg.user;
+      path = [ pkgs.zenity ];
+      serviceConfig = {
+        ExecStart = "${nextcloud-progress}/bin/nextcloud-progress --rc-addr ${cfg.rcAddr} --threshold-mb ${toString cfg.thresholdMB}";
+        Restart = "on-failure";
+        RestartSec = "5s";
+      };
+    };
+
+    # INTERIM (until the thumbnail cache-populator follow-up): don't auto-thumbnail, so browsing
+    # a photo/video folder on the on-demand mount can't quietly download every file. Flips to
+    # server-preview thumbnails when that lands. Merges with the dconf db in configuration.nix.
+    programs.dconf.profiles.user.databases = [
+      { settings."org/gnome/nautilus/preferences".show-image-thumbnails = "never"; }
+    ];
+  };
+}

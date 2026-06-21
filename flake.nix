@@ -34,6 +34,9 @@
         # The login-triggered local update engine (ADR-0003/0004/0007).
         ./modules/update-engine.nix
 
+        # On-demand Nextcloud mount (rclone VFS) for the fleet user.
+        ./modules/nextcloud-mount.nix
+
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.
         # Dirty/unset → "dirty" (never a 40-hex rev) ⇒ the first login prompts once, then

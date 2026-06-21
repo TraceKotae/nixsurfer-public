@@ -120,6 +120,10 @@
   # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
   nixsurfer.updateEngine.enable = true;
 
+  # --- Nextcloud: on-demand mount (rclone VFS; modules/nextcloud-mount.nix) --
+  nixsurfer.nextcloud.enable = true;
+  nixsurfer.nextcloud.cacheMaxSize = "40G"; # 128 GB SSD; meglaptop (64 GB) will lower this
+
   # --- Nix / nixpkgs --------------------------------------------------------
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
