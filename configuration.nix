@@ -63,6 +63,13 @@
   services.gnome.evolution-data-server.enable = lib.mkForce false;
   services.dleyna.enable = false; # DLNA/UPnP backend (rygel family) — unused
 
+  # GNOME opens the Activities overview ("choose your workspace") at every login, which frames
+  # the autostart update window. The no-overview extension makes login go straight to the active
+  # desktop (a better default for an unexperienced user anyway).
+  programs.dconf.profiles.user.databases = [
+    { settings."org/gnome/shell".enabled-extensions = [ "no-overview@fthx" ]; }
+  ];
+
   # --- Hardware -------------------------------------------------------------
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
   hardware.sensor.iio.enable = true; # accelerometer/gyro -> screen auto-rotation (tablet)
@@ -119,7 +126,7 @@
   nixpkgs.config.allowUnfree = true;
 
   # --- Packages: CLI seeds + browsers (Firefox + Brave, per the trim choice) -
-  environment.systemPackages = with pkgs; [ git vim wget curl htop firefox brave ];
+  environment.systemPackages = with pkgs; [ git vim wget curl htop firefox brave gnomeExtensions.no-overview ];
 
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
   system.stateVersion = "26.05";
