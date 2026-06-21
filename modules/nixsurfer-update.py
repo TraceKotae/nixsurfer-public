@@ -14,7 +14,9 @@ from __future__ import annotations
 import socket
 import subprocess
 import sys
+import termios
 import time
+import tty
 
 from rich.console import Console
 from rich.panel import Panel
@@ -78,6 +80,37 @@ def priv(*args: str, capture: bool = True):
         return subprocess.run(cmd).returncode, "", ""
     p = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     return p.returncode, p.stdout, p.stderr
+
+
+def confirm(question: str, default: bool = True) -> bool:
+    """Single-keypress y/n — no Enter needed (Enter still accepts the default). Falls back to a
+    line prompt when stdin isn't a tty (smoke tests, pipes)."""
+    if not console.is_terminal or not sys.stdin.isatty():
+        return Confirm.ask(question, default=default, console=console)
+    hint = "[Y/n]" if default else "[y/N]"
+    console.print(f"{question} {hint} ", end="", markup=False)
+    fd = sys.stdin.fileno()
+    try:
+        old = termios.tcgetattr(fd)
+    except termios.error:
+        return Confirm.ask(question, default=default, console=console)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            ch = sys.stdin.read(1)
+            if ch in ("y", "Y"):
+                ans = True
+            elif ch in ("n", "N"):
+                ans = False
+            elif ch in ("\r", "\n", ""):  # Enter or EOF → default
+                ans = default
+            else:
+                continue
+            break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    console.print("yes" if ans else "no", style="bold cyan")
+    return ans
 
 
 # ── stages ────────────────────────────────────────────────────────────────────
@@ -157,7 +190,7 @@ def main() -> None:
 
     # status == "update"
     console.print(box(f"update available   [bold]{short}[/]\n[dim]{subject}[/]", "nixsurfer", "yellow"))
-    if not Confirm.ask("  Install now?", default=True, console=console):
+    if not confirm("  Install now?", default=True):
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
         bye(0)
 
@@ -170,7 +203,7 @@ def main() -> None:
         bye(0)
     if rc == 2:
         console.print(box("[bold]a new kernel was staged[/] — a reboot is needed to load it", "nixsurfer", "cyan"))
-        if Confirm.ask("  Reboot now?", default=True, console=console):
+        if confirm("  Reboot now?", default=True):
             priv("reboot", capture=False)
         else:
             console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
