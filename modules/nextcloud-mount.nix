@@ -111,6 +111,13 @@ in {
   config = lib.mkIf cfg.enable {
     environment.systemPackages = with pkgs; [ rclone fuse3 zenity ];
 
+    # /etc/nixsurfer holds the fleet's staged secrets, created 0700 root at install for the
+    # root-only keys (deploy-key etc.). The mount runs as cfg.user (a USER service) and must
+    # TRAVERSE this dir to read its own 0600 app-password, so widen it to 0711 (traverse, not
+    # list) — the root-owned keys keep their 0600 mode and stay unreadable. Re-asserted on every
+    # activation (self-healing, and correct on a fresh meglaptop where the dir predates its keys).
+    systemd.tmpfiles.rules = [ "d /etc/nixsurfer 0711 root root - -" ];
+
     systemd.user.services.nextcloud-mount = {
       description = "On-demand Nextcloud mount (rclone VFS)";
       wantedBy = [ "default.target" ];
