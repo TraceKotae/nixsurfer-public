@@ -7,3 +7,5 @@ secrets/
 # Nix build artifacts
 result
 result-*
+*.key
+.direnv/
