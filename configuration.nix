@@ -36,6 +36,33 @@
   services.displayManager.gdm.enable = true;
   services.desktopManager.gnome.enable = true;
 
+  # Trim the stock GNOME suite for weak hardware + an unexperienced user (ADR-0011):
+  # cut default apps mum's PoC won't use, and disable heavy background daemons.
+  # KEPT: Files (nautilus), Console (kgx — the engine's terminal), Settings, Calculator,
+  # Text Editor, System Monitor, Disk Utility, and basic viewers (loupe/papers/showtime).
+  environment.gnome.excludePackages = with pkgs; [
+    epiphany gnome-music gnome-maps gnome-weather gnome-contacts gnome-calendar
+    gnome-clocks gnome-characters gnome-logs gnome-connections simple-scan
+    baobab gnome-tecla gnome-font-viewer yelp decibels snapshot sushi seahorse
+    gnome-tour gnome-user-docs gnome-color-manager
+  ];
+  services.gnome = {
+    localsearch.enable = false;             # Tracker file indexing — constant CPU/IO on 8 GB
+    tinysparql.enable = false;              # Tracker store (nothing left to index)
+    rygel.enable = false;                   # DLNA media server — unused
+    gnome-remote-desktop.enable = false;    # we reach the box via SSH/NetBird
+    gnome-user-share.enable = false;        # local WebDAV/file sharing — unused
+    gnome-online-accounts.enable = false;   # no online-account sync (no Evolution/Calendar)
+    gnome-initial-setup.enable = false;     # user is provisioned declaratively; skip the wizard
+    gnome-browser-connector.enable = false; # extensions.gnome.org connector — unused
+  };
+  # The gnome module hard-enables evolution-data-server, which UNCONDITIONALLY installs the
+  # Evolution app bundle (+ addressbook/calendar daemons). No mail/calendar/contacts here, so
+  # force the whole backend off — app and daemons are dead weight on 8 GB.
+  programs.evolution.enable = false;
+  services.gnome.evolution-data-server.enable = lib.mkForce false;
+  services.dleyna.enable = false; # DLNA/UPnP backend (rygel family) — unused
+
   # --- Hardware -------------------------------------------------------------
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
   hardware.sensor.iio.enable = true; # accelerometer/gyro -> screen auto-rotation (tablet)
@@ -91,8 +118,8 @@
   nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
   nixpkgs.config.allowUnfree = true;
 
-  # --- A few seed packages (NOT a full list — add what you actually use) -----
-  environment.systemPackages = with pkgs; [ git vim wget curl htop ];
+  # --- Packages: CLI seeds + browsers (Firefox + Brave, per the trim choice) -
+  environment.systemPackages = with pkgs; [ git vim wget curl htop firefox brave ];
 
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
   system.stateVersion = "26.05";
