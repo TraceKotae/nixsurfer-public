@@ -1,5 +1,5 @@
-# System configuration for archsurfer (Microsoft Surface Pro 7+).
-# Pairs with flake.nix, hardware-configuration.nix and disko.nix.
+# System configuration for nixsurfer (Microsoft Surface Pro 7+).
+# Pairs with flake.nix, hardware-configuration.nix, disko.nix and modules/update-engine.nix.
 # Faithful to the previous Arch system: GNOME/Wayland, German keyboard, Europe/Berlin.
 
 { config, lib, pkgs, ... }:
@@ -12,7 +12,7 @@
   boot.loader.timeout = 3;
 
   # --- Networking -----------------------------------------------------------
-  networking.hostName = "archsurfer";
+  networking.hostName = "nixsurfer";
   networking.networkmanager.enable = true;
   hardware.enableRedistributableFirmware = true; # iwlwifi firmware for the AX201
 
@@ -45,22 +45,50 @@
   zramSwap.algorithm = "zstd"; # default memoryPercent = 50 (~4 GiB on 8 GiB RAM)
 
   # --- Users ----------------------------------------------------------------
+  # No password in the repo (ADR-0006): the hash is staged at install via --extra-files at
+  # /etc/nixsurfer/daniel-pw (mkpasswd -m sha-512). NixMain's key (keys/nixmain.pub) is trusted
+  # for admin/recovery over the mesh.
+  users.mutableUsers = true; # daniel may change his own password after first login
   users.users.daniel = {
     isNormalUser = true;
     description = "Daniel";
     extraGroups = [ "wheel" "networkmanager" "video" ];
-    # Set a real credential before installing (see README), then drop initialPassword:
-    #   hashedPassword = "...";                        # from: mkpasswd -m sha-512
-    #   openssh.authorizedKeys.keys = [ "ssh-ed25519 AAAA... you@host" ];
-    initialPassword = "changeme"; # TEMPORARY — run `passwd` right after first login
+    hashedPasswordFile = "/etc/nixsurfer/daniel-pw";
+    openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ];
+  };
+  # Root login is key-only (PermitRootLogin below); trust NixMain so nixos-anywhere re-installs
+  # and break-glass recovery work.
+  users.users.root.openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ];
+
+  # --- Remote access (reach the tablet over Wi-Fi / the mesh after install) --
+  services.openssh.enable = true;
+  services.openssh.settings.PasswordAuthentication = false; # key-only (ADR-0006)
+  services.openssh.settings.PermitRootLogin = "prohibit-password"; # root via key only
+
+  # --- Mesh: NetBird friend-peer agent (ADR-0008) ---------------------------
+  # Identity, policies and setup keys are owned in manamesh's Terraform; this host only runs
+  # the agent. Enrollment uses a one-time setup key staged at install (--extra-files); it
+  # reconnects from /var/lib/netbird-mesh afterwards. The update engine is mesh-INDEPENDENT
+  # (git pull rides plain HTTPS), so a mesh outage never blocks updates.
+  services.netbird.ui.enable = false;
+  services.netbird.clients.mesh = {
+    port = 51820;
+    interface = "wt0";
+    autoStart = true;
+    hardened = false;        # service-consumer laptop: allow mesh split-DNS resolution
+    openFirewall = true;     # inbound UDP for P2P hole-punching
+    login = {
+      enable = true;
+      setupKeyFile = "/etc/nixsurfer/netbird-setup-key"; # staged at install; optional
+    };
   };
 
-  # --- Remote access (reach the tablet over Wi-Fi after install) -------------
-  services.openssh.enable = true;
-  services.openssh.settings.PasswordAuthentication = true; # set false once a key is in place
+  # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
+  nixsurfer.updateEngine.enable = true;
 
   # --- Nix / nixpkgs --------------------------------------------------------
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
+  nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
   nixpkgs.config.allowUnfree = true;
 
   # --- A few seed packages (NOT a full list — add what you actually use) -----
