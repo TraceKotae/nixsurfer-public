@@ -194,6 +194,13 @@ let
     '';
   };
 
+  # Autostart launcher: wait for gnome-shell to settle past the login overview, then open the
+  # fullscreen terminal running the orchestrator (which closes itself when done).
+  loginLauncher = pkgs.writeShellScript "nixsurfer-update-login" ''
+    sleep ${toString cfg.launchDelaySeconds}
+    exec ${cfg.terminal} ${nixsurfer-update}/bin/nixsurfer-update
+  '';
+
 in {
   options.nixsurfer.updateEngine = {
     enable = lib.mkEnableOption "the login-triggered local update engine (ADR-0003/0004/0007)";
@@ -224,15 +231,26 @@ in {
       description = "yes (recommended) with pinned knownHosts; accept-new only if you don't pin.";
     };
     terminal = lib.mkOption {
-      type = lib.types.str; default = "${pkgs.gnome-console}/bin/kgx --wait --";
-      description = "Terminal + arg prefix that runs nixsurfer-update at login.";
+      type = lib.types.str; default = "${pkgs.kitty}/bin/kitty --start-as=fullscreen --";
+      description = ''
+        Terminal + arg prefix that runs nixsurfer-update at login. kitty is used (not kgx)
+        because it CLOSES when the script exits and opens fullscreen with focus; gnome-console
+        keeps the window open showing the exit status.
+      '';
+    };
+    launchDelaySeconds = lib.mkOption {
+      type = lib.types.int; default = 3;
+      description = ''
+        Seconds to wait before opening the update window, so gnome-shell finishes its login
+        transition first — otherwise the window opens while the overview is up and gets framed.
+      '';
     };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [
       nixsurfer-update nixsurfer-update-priv
-      pkgs.gnome-console pkgs.git pkgs.jq pkgs.nix-output-monitor
+      pkgs.kitty pkgs.git pkgs.jq pkgs.nix-output-monitor
     ];
 
     # Pin GitHub's host keys so StrictHostKeyChecking=yes has an authoritative match (fail closed
@@ -273,7 +291,7 @@ in {
       Type=Application
       Name=nixsurfer update
       Comment=Check for and install system updates (consented)
-      Exec=${cfg.terminal} ${nixsurfer-update}/bin/nixsurfer-update
+      Exec=${loginLauncher}
       Terminal=false
       OnlyShowIn=GNOME;
       X-GNOME-Autostart-enabled=true

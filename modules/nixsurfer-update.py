@@ -46,10 +46,27 @@ def row_panel(glyph, msg: str, title: str, border: str) -> Panel:
     return Panel(t, title=f"[bold]{title}[/]", title_align="left", border_style=border, padding=(0, 1))
 
 
-def bye(code: int = 0, hold: int = 3) -> None:
-    """Close after a short pause — never block on input (kgx autostart breaks `read`)."""
-    if console.is_terminal:
-        time.sleep(hold)
+def countdown_bar(seconds: int, title: str, label: str, border: str = "cyan", done: str | None = None) -> None:
+    """A boxed countdown progress bar — shared by the boot-settle and the goodbye."""
+    if not console.is_terminal:
+        time.sleep(min(seconds, 2))
+        return
+    with Live(console=console, refresh_per_second=12.5, transient=True) as live:
+        for s in range(seconds, 0, -1):
+            bar = ProgressBar(total=seconds, completed=seconds - s, width=24, complete_style=border)
+            t = Table.grid(padding=(0, 2))
+            t.add_column()
+            t.add_column()
+            t.add_row(bar, Text(f"{s:2d}s  {label}", style="dim"))
+            live.update(box(t, title, border))
+            time.sleep(1)
+    if done:
+        console.print(box(Text(done, style="green"), title, "green"))
+
+
+def bye(code: int = 0, secs: int = 5) -> None:
+    """Goodbye countdown, then exit — the fullscreen autostart terminal closes with us."""
+    countdown_bar(secs, "goodbye", "closing this window…", border="magenta")
     sys.exit(code)
 
 
@@ -65,16 +82,7 @@ def priv(*args: str, capture: bool = True):
 # ── stages ────────────────────────────────────────────────────────────────────
 def settle(seconds: int) -> None:
     """Boxed boot-settle bar — let the session/network finish coming up before we poke them."""
-    with Live(console=console, refresh_per_second=12.5, transient=True) as live:
-        for s in range(seconds, 0, -1):
-            bar = ProgressBar(total=seconds, completed=seconds - s, width=24, complete_style="cyan")
-            t = Table.grid(padding=(0, 2))
-            t.add_column()
-            t.add_column()
-            t.add_row(bar, Text(f"{s:2d}s  letting the system settle", style="dim"))
-            live.update(box(t, "startup", "cyan"))
-            time.sleep(1)
-    console.print(box(Text("✓ settled", style="green"), "startup", "green"))
+    countdown_bar(seconds, "startup", "letting the system settle", border="cyan", done="✓ settled")
 
 
 def wait_online(timeout: int) -> bool:
@@ -125,7 +133,7 @@ def main() -> None:
     if status == "error":
         console.print(box("[red]update check failed[/] — see the messages above; will retry next login",
                           "nixsurfer", "red"))
-        bye(1, hold=10)
+        bye(1, secs=20)
 
     # status == "update"
     console.print(box(f"update available   [bold]{short}[/]\n[dim]{subject}[/]", "nixsurfer", "yellow"))
@@ -150,7 +158,7 @@ def main() -> None:
     else:
         console.print(box("[red]✗ update did not complete[/] — the previous generation is still active "
                           "(details above and in the fleet log)", "nixsurfer", "red"))
-        bye(1, hold=15)
+        bye(1, secs=20)
 
 
 if __name__ == "__main__":
