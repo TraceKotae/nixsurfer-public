@@ -1,0 +1,9 @@
+# Secrets injected at install time via `nixos-anywhere --extra-files` — never commit these
+extra-files/
+*.nmconnection
+*.env
+secrets/
+
+# Nix build artifacts
+result
+result-*
