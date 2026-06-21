@@ -21,12 +21,12 @@ never rewrite).
 | [0001](0001-adopt-manamesh-conventions-not-mechanisms.md) | Adopt manamesh's conventions, not its mechanisms | Proposed |
 | [0002](0002-standalone-per-machine-config-repos.md) | Standalone per-machine config repos | Proposed |
 | [0003](0003-login-triggered-local-update-engine.md) | Login-triggered, consented, local update engine | Proposed |
-| 0004 | switch-vs-boot + rollback model | Planned |
-| 0005 | Build locally on cache.nixos.org; pin the Surface kernel | Planned |
-| 0006 | No sops; install-time `--extra-files` bootstrap; two scoped keys | Planned |
-| 0007 | Fleet update ledger (shared `fleet-logs` repo) | Planned |
-| 0008 | NetBird friend-peer agent (identity owned in manamesh) | Planned |
-| 0009 | Surface Pro 7+ hardware enablement | Planned |
-| 0010 | Disk layout & install (disko + LUKS + nixos-anywhere) | Planned |
-| 0011 | Desktop & locale: GNOME/Wayland, German, zram | Planned |
-| 0012 | Secure Boot via lanzaboote + TPM2 unlock (deferred) | Planned |
+| [0004](0004-switch-boot-rollback-model.md) | switch-vs-boot + rollback model | Proposed |
+| [0005](0005-build-locally-pin-surface-kernel.md) | Build locally on cache.nixos.org; pin the Surface kernel | Proposed |
+| [0006](0006-no-sops-extra-files-bootstrap-two-keys.md) | No sops; install-time `--extra-files` bootstrap; two scoped keys | Proposed |
+| [0007](0007-fleet-update-ledger.md) | Fleet update ledger (shared `fleet-logs` repo) | Proposed |
+| [0008](0008-netbird-friend-peer-agent.md) | NetBird friend-peer agent (identity owned in manamesh) | Proposed |
+| [0009](0009-surface-pro-7-hardware.md) | Surface Pro 7+ hardware enablement | Proposed |
+| [0010](0010-disk-layout-and-install.md) | Disk layout & install (disko + nixos-anywhere, no encryption) | Proposed |
+| [0011](0011-desktop-and-locale.md) | Desktop & locale: GNOME/Wayland, German, zram | Proposed |
+| [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |

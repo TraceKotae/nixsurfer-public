@@ -21,7 +21,7 @@ live SSH probe on 2026-06-21** (running Arch `6.19.8-arch1-3-surface`):
   install transport, ADR-0010, and the Wi-Fi `--extra-files`, ADR-0006).
 - **GPU:** Intel **Iris Xe** (`i915`).
 - **Firmware/boot:** UEFI + systemd-boot · **Secure Boot in setup-mode** · **TPM2 present**
-  · currently **unencrypted** (LUKS added — ADR-0010; SB/TPM2 — ADR-0012).
+  · **unencrypted** — kept so by decision (no at-rest encryption — ADR-0010; Secure Boot — ADR-0012).
 
 ## Decision
 

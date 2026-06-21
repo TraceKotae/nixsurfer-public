@@ -1,87 +1,90 @@
-# archsurfer
+# nixsurfer
 
-NixOS configuration for **archsurfer** — a Microsoft Surface Pro 7+ (Intel Core i5-1135G7,
+NixOS configuration for **nixsurfer** — a Microsoft Surface Pro 7+ (Intel Core i5-1135G7,
 Tiger Lake), migrated from Arch Linux via
-[`nixos-anywhere`](https://github.com/nix-community/nixos-anywhere).
+[`nixos-anywhere`](https://github.com/nix-community/nixos-anywhere) and kept up to date by a
+small **login-triggered, consented GitOps engine**.
 
-Flake host: `nixosConfigurations.archsurfer` — NixOS 26.05, `x86_64-linux`.
+It is the proof-of-concept for a fleet of "laptops for unexperienced users on weak hardware,
+maintained by an admin via GitOps — admins keep full control, maintenance is as simple as
+possible." Mum's `meglaptop` will follow once nixsurfer is proven. The **decisions live in
+[`docs/adr/`](docs/adr/)** (start at the [index](docs/adr/README.md)); this README is the
+operational summary.
+
+Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `flake.nix` | Inputs (nixpkgs 26.05, nixos-hardware, disko) + the `archsurfer` host. |
-| `configuration.nix` | System: systemd-boot, GNOME/Wayland, German keyboard, NetworkManager, users, SSH, zram. |
+| `flake.nix` | Inputs (nixpkgs 26.05, nixos-hardware, disko) + the `nixsurfer` host; stamps `system.configurationRevision`. |
+| `configuration.nix` | systemd-boot, GNOME/Wayland, German keyboard, NetworkManager, **hardened** users/SSH, NetBird, zram. |
 | `hardware-configuration.nix` | Kernel modules, Intel microcode, platform (hand-authored from a live audit). |
-| `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes. |
+| `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes (no encryption). |
+| `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
+| `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
-The Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`
-module, wired up in `flake.nix`. Disk: single 128 GB NVMe → 1 GiB FAT32 ESP (`/boot`) + btrfs
-root with subvolumes `@`→`/`, `@home`→`/home`, `@nix`→`/nix`, `@log`→`/var/log` (zstd). No
-swap partition (zram instead).
+Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`.
+Disk: single 128 GB NVMe → 1 GiB FAT32 ESP (`/boot`) + btrfs subvolumes `@`→`/`, `@home`→`/home`,
+`@nix`→`/nix`, `@log`→`/var/log` (zstd). No swap partition (zram). **No at-rest encryption** —
+deliberate (ADR-0010): service-consumer laptops with no persistent data, where a boot
+passphrase is a usability/lockout burden.
 
-## Install (from the machine that has nixos-anywhere)
+## How updates work (day-2)
 
-> **This wipes the Surface's only disk.** Back up `/home` first.
+There is **no unattended daemon**. At every GNOME login a terminal opens and runs
+`nixsurfer-login`:
 
-1. Make the target (this Surface) reachable as `root` over SSH — either boot it from a NixOS
-   installer image, or let nixos-anywhere kexec the running system (see the nixos-anywhere docs).
-2. Stage Wi-Fi credentials in `./extra-files` (next section) so the box comes back online.
-3. Run:
+1. waits for the network (≤5 min),
+2. `git pull`s this repo (read-only key) into `/var/lib/nixsurfer/repo`,
+3. does a **cheap** check — compares the pulled commit to the running
+   `system.configurationRevision` (no `nix eval` before you consent),
+4. if there's a new commit, asks **"Install now? [Y/n]"**,
+5. on yes: builds once, then activates the built result directly (`switch`, or `boot`+reboot
+   for a kernel change), self-rolling-back a failed activation,
+6. writes the outcome (and an up-to-date heartbeat) to the separate **`fleet-logs`** repo.
 
-   ```sh
-   nix run github:nix-community/nixos-anywhere -- \
-     --flake .#archsurfer \
-     --extra-files ./extra-files \
-     root@<TARGET_IP>
-   ```
+The admin's whole control surface is *"what's on `main`."* Push a commit → it's offered at the
+next login. Privilege is one passwordless wrapper (`sudo nixsurfer-update check|apply`); the
+on-device config key is **read-only** (a stolen laptop can't alter anyone's config — the
+guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 
-   Do **not** pass `--generate-hardware-config`: `hardware-configuration.nix` is hand-authored
-   and filesystems are owned by `disko.nix`.
+Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
+boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —
+ADR-0012).
 
-## Wi-Fi credentials (do this, or you lose the box)
+## Install (from NixMain, which has nixos-anywhere)
 
-There is **no Ethernet port**. The installed system must join Wi-Fi on first boot or it's
-unreachable (you'd have to log in on the Surface itself). Credentials are **not** committed —
-inject them with `--extra-files`:
+> **This wipes the Surface's only disk.** nixsurfer holds no persistent data (ADR-0010), so
+> the wipe is intended; it still needs an explicit go.
+
+Driven over a USB-C Ethernet dongle on the LAN (Wi-Fi-only would drop mid-copy). First stage
+the **install-time inputs** into `./extra-files/` (git-ignored; never committed — ADR-0006):
 
 ```sh
-mkdir -p extra-files/etc/NetworkManager/system-connections
-cat > extra-files/etc/NetworkManager/system-connections/home.nmconnection <<'EOF'
-[connection]
-id=home
-type=wifi
-[wifi]
-ssid=YOUR_SSID
-mode=infrastructure
-[wifi-security]
-key-mgmt=wpa-psk
-psk=YOUR_WIFI_PASSWORD
-[ipv4]
-method=auto
-[ipv6]
-method=auto
-EOF
-chmod 600 extra-files/etc/NetworkManager/system-connections/home.nmconnection
+mkdir -p extra-files/etc/nixsurfer
+
+# Scoped deploy keys (private halves) + the login password hash + a fresh NetBird setup key.
+# (Public halves are registered on GitHub: deploy-key read-only on nixsurfer,
+#  logs-key read/write on fleet-logs. The hash comes from `mkpasswd -m sha-512`.)
+install -m600 deploy-key extra-files/etc/nixsurfer/deploy-key
+install -m600 logs-key   extra-files/etc/nixsurfer/logs-key
+printf '%s' "$DANIEL_PW_HASH"    > extra-files/etc/nixsurfer/daniel-pw        && chmod 600 extra-files/etc/nixsurfer/daniel-pw
+printf '%s' "$NETBIRD_SETUP_KEY" > extra-files/etc/nixsurfer/netbird-setup-key && chmod 600 extra-files/etc/nixsurfer/netbird-setup-key
 ```
 
-NetworkManager auto-loads it at boot. `extra-files/` is git-ignored so the PSK never lands in
-the repo.
+Then run (no disk-encryption keys — the disk is unencrypted):
 
-## Before first login
+```sh
+nixos-anywhere --flake .#nixsurfer --extra-files ./extra-files root@<TARGET_IP>
+```
 
-`configuration.nix` sets a throwaway `initialPassword = "changeme"` for user `daniel`. Change
-it immediately (`passwd`) — or better, set `hashedPassword` (`mkpasswd -m sha-512`) or an SSH
-`authorizedKeys` entry before installing and drop the initial password.
+Do **not** pass `--generate-hardware-config`: `hardware-configuration.nix` is hand-authored and
+filesystems are owned by `disko.nix`.
 
-## Still open
+## Hardware
 
-- **Encryption** — currently unencrypted. To add LUKS, wrap the btrfs partition in a `luks`
-  content type in `disko.nix`. TPM2 is present if you later want auto-unlock / lanzaboote
-  (Secure Boot is in setup mode).
-- **Your packages & dotfiles** — `configuration.nix` ships only a seed package set.
-
----
-
-Hardware: Surface Pro 7+ · UEFI + systemd-boot · Secure Boot setup-mode · TPM2 · unencrypted ·
-8 GB RAM (zram, no disk swap) · Intel Iris Xe (`i915`) · single 128 GB NVMe · Wi-Fi-only (AX201).
+Surface Pro 7+ · i5-1135G7 (Tiger Lake) · 8 GB RAM (zram, no disk swap) · single 128 GB NVMe
+(`HFM128GDGTNG-87A0A`) · Wi-Fi (AX201) + USB-C Ethernet for setup · Intel Iris Xe (`i915`) ·
+UEFI + systemd-boot · Secure Boot setup-mode · TPM2 present · **unencrypted** (no at-rest
+encryption — ADR-0010).

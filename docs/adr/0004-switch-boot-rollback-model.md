@@ -15,15 +15,15 @@ manamesh's heavyweight health-prober/quarantine loop.
 The privileged update step (root) does, in order:
 
 1. **Build first (atomic):** `nixos-rebuild build --flake /var/lib/nixsurfer/repo#nixsurfer`.
-   A build/eval failure changes nothing → *"Ich konnte das Update nicht bauen — alles
-   bleibt."* (This is also why no separate CI gate is needed — ADR-0003.)
+   A build/eval failure changes nothing → *"Build failed — nothing changed."* (This is also
+   why no separate CI gate is needed — ADR-0003.) meglaptop localizes the strings later.
 2. **Reboot-required?** Compare `/run/booted-system/{kernel,initrd}` to the freshly built
    toplevel's:
    - **Unchanged (common, userspace-only)** → `nixos-rebuild switch`. If it exits non-zero
-     (a unit failed to activate) → `nixos-rebuild switch --rollback` → *"Etwas ging schief
-     — ich habe alles zurückgesetzt."*
-   - **Changed (rare Surface-kernel bump)** → `nixos-rebuild boot`, then *"Neustart nötig —
-     jetzt neu starten? [J/n]"* → reboot; the new kernel comes up clean.
+     (a unit failed to activate) → roll back to the previous generation → *"Something went
+     wrong — I rolled everything back."*
+   - **Changed (rare Surface-kernel bump)** → `nixos-rebuild boot`, then *"Reboot now to load
+     the new kernel? [Y/n]"* → reboot; the new kernel comes up clean.
 3. Record the outcome to the ledger (ADR-0007).
 
 **Bad-boot safety net:** systemd-boot always keeps prior generations in its menu — the
