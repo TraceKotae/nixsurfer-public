@@ -74,6 +74,12 @@
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
   hardware.sensor.iio.enable = true; # accelerometer/gyro -> screen auto-rotation (tablet)
 
+  # Suspend/resume (s2idle): the Pro 7+ (Tiger Lake) hangs with a black screen on resume — this
+  # panel's PSR2 path is implicated (kernel logs "Selective fetch area calculation failed in pipe
+  # A"). Disabling Panel Self Refresh is the standard, low-risk fix for black-screen-on-resume.
+  # This is a kernel cmdline change → it needs a REBOOT to take effect (a `switch` alone won't).
+  boot.kernelParams = [ "i915.enable_psr=0" ];
+
   # --- Swap: zram only, no disk swap (matches current) ----------------------
   zramSwap.enable = true;
   zramSwap.algorithm = "zstd"; # default memoryPercent = 50 (~4 GiB on 8 GiB RAM)
