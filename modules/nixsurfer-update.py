@@ -33,7 +33,7 @@ console = Console()
 
 # ── primitives ────────────────────────────────────────────────────────────────
 def box(text, title="nixsurfer", border="cyan") -> Panel:
-    body = text if isinstance(text, Text) else Text.from_markup(text)
+    body = Text.from_markup(text) if isinstance(text, str) else text  # str → markup; Text/Table pass through
     return Panel(body, title=f"[bold]{title}[/]", title_align="left",
                  border_style=border, padding=(0, 1))
 
