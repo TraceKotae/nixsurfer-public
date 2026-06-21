@@ -11,6 +11,7 @@ the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot
 """
 from __future__ import annotations
 
+import socket
 import subprocess
 import sys
 import time
@@ -26,7 +27,7 @@ from rich.text import Text
 
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
-NET_TIMEOUT = 300
+NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 
 console = Console()
 
@@ -85,18 +86,28 @@ def settle(seconds: int) -> None:
     countdown_bar(seconds, "startup", "letting the system settle", border="cyan", done="✓ settled")
 
 
+def reachable(host: str = "github.com", port: int = 22, timeout: float = 4.0) -> bool:
+    """REAL connectivity test — can we actually open a TCP connection to GitHub right now?
+    (network-online.target latches active at boot and is blind to a later cable pull.)"""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def wait_online(timeout: int) -> bool:
     spin = Spinner("dots", style="cyan")
     end = time.monotonic() + timeout
     with Live(console=console, refresh_per_second=12.5, transient=True) as live:
         while time.monotonic() < end:
-            if subprocess.run(["systemctl", "is-active", "--quiet", "network-online.target"]).returncode == 0:
+            if reachable():
                 console.print(box(Text("✓ online", style="green"), "network", "green"))
                 return True
             left = int(end - time.monotonic())
             live.update(row_panel(spin, f"waiting for the network… ({left}s left)", "network", "cyan"))
             time.sleep(2)
-    console.print(box(Text("✗ still offline after 5 min — skipping this check", style="yellow"), "network", "yellow"))
+    console.print(box(Text("✗ offline — can't reach GitHub; skipping this check", style="yellow"), "network", "yellow"))
     return False
 
 
@@ -112,6 +123,11 @@ def check():
         line = next((ln for ln in out.splitlines() if ln.startswith("UPDATE-AVAILABLE")), "")
         f = line.split("\t")
         return "update", (f[1] if len(f) > 1 else "?"), (f[2] if len(f) > 2 else "")
+    # Neither up-to-date nor an update → offline, or a genuine error. Re-test connectivity to tell
+    # them apart, so a pulled cable shows a friendly "offline" rather than git's scary
+    # "make sure you have the correct access rights and the repository exists".
+    if not reachable():
+        return "offline", "", ""
     for ln in (err.strip().splitlines()[-3:] if err.strip() else []):
         console.print(f"  [dim]{ln}[/]")
     return "error", "", ""
@@ -129,6 +145,10 @@ def main() -> None:
 
     if status == "uptodate":
         console.print(box(f"[green]✓ already up to date[/]   [dim]{short}[/]", "nixsurfer", "green"))
+        bye(0)
+    if status == "offline":
+        console.print(box("[yellow]offline[/] — can't reach GitHub right now. Skipping; it'll retry next login.",
+                          "nixsurfer", "yellow"))
         bye(0)
     if status == "error":
         console.print(box("[red]update check failed[/] — see the messages above; will retry next login",
