@@ -70,9 +70,13 @@ let
   # built-in runs on the mount and downloads files).
   excl = "Excludes=~/${cfg.mountName};${mount}";
   tumblerRc = ''
-    # Managed by modules/nextcloud-thunar.nix. Every built-in thumbnailer Excludes the Nextcloud
-    # mount so it never downloads a file to thumbnail it; on the mount only our DesktopThumbnailer
-    # (.thumbnailer → nixsurfer-nc-thumbnailer, fetches the server preview) runs.
+    # Managed by modules/nextcloud-thunar.nix. The built-in IMAGE thumbnailers Exclude the Nextcloud
+    # mount so they never download a file to thumbnail it; on the mount only our DesktopThumbnailer
+    # (.thumbnailer → nixsurfer-nc-thumbnailer, fetches the server preview) runs. The VIDEO built-ins
+    # (Ffmpeg/Gst) are fully Disabled instead — Tumbler does NOT honor a video plugin's Excludes
+    # (verified: it downloaded mount videos in full despite the exclude), so disabling them is the
+    # only reliable way to stop a mount video being downloaded just to thumbnail it. Our thumbnailer
+    # covers video (mount → server preview; local → delegate to ffmpegthumbnailer via NC_FFMPEGTHUMB).
 
     [JPEGThumbnailer]
     Disabled=false
@@ -103,14 +107,14 @@ let
     MaxFileSize=0
 
     [FfmpegThumbnailer]
-    Disabled=false
+    Disabled=true
     Priority=2
     Locations=
     ${excl}
     MaxFileSize=0
 
     [GstThumbnailer]
-    Disabled=false
+    Disabled=true
     Priority=1
     Locations=
     ${excl}
