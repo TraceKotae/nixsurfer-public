@@ -69,7 +69,13 @@
   # the autostart update window. The no-overview extension makes login go straight to the active
   # desktop (a better default for an unexperienced user anyway).
   programs.dconf.profiles.user.databases = [
-    { settings."org/gnome/shell".enabled-extensions = [ "no-overview@fthx" ]; }
+    {
+      settings = {
+        "org/gnome/shell".enabled-extensions = [ "no-overview@fthx" ];
+        # Lock the screen only after 1 h idle — the 5-minute default was locking too eagerly.
+        "org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 3600;
+      };
+    }
   ];
 
   # --- Hardware -------------------------------------------------------------
