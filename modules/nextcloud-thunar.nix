@@ -23,18 +23,6 @@ let
     "video/x-msvideo" "video/mpeg" "video/3gpp" "video/x-flv"
   ]);
 
-  # "cloud" placeholder, shown only when a preview fetch fails (transient/offline); rasterised at
-  # the freedesktop thumbnail sizes. The thumbnailer copies it WITHOUT a Thumb::MTime so the next
-  # folder view retries the real preview.
-  placeholder = pkgs.runCommand "nc-cloud-placeholder" {
-    nativeBuildInputs = [ pkgs.librsvg ];
-  } ''
-    mkdir -p "$out"
-    for s in 128 256 512 1024; do
-      rsvg-convert -w "$s" -h "$s" ${./nc-loading.svg} -o "$out/$s.png"
-    done
-  '';
-
   flakeIgnore = [ "E501" "E121" "E123" "E126" "E226" "E24" "E704" "W503" "W504" ];
 
   # The thumbnailer (Pillow for downscale; server/auth/mount/delegate paths baked via the wrapper).
@@ -53,7 +41,6 @@ let
         --set NC_SERVER ${lib.escapeShellArg cfg.serverUrl} \
         --set NC_USER ${lib.escapeShellArg cfg.username} \
         --set NC_PASSWORD_FILE ${lib.escapeShellArg cfg.passwordFile} \
-        --set NC_PLACEHOLDER_DIR ${placeholder} \
         --set NC_GDKPIXBUF ${pkgs.gdk-pixbuf}/bin/gdk-pixbuf-thumbnailer \
         --set NC_FFMPEGTHUMB ${pkgs.ffmpegthumbnailer}/bin/ffmpegthumbnailer
     '';

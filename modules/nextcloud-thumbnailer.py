@@ -6,23 +6,23 @@ mount, so on the Nextcloud mount THIS is the only thumbnailer Tumbler will run �
 reads (downloads) a mounted file. So one small script does it all, no placeholder/populator:
 
   • file under the mount → ask Nextcloud for its server-rendered preview (by fileId, a few KB) and
-    write THAT, never reading the file itself (no download). On any failure → a "cloud" placeholder
-    written WITHOUT a Thumb::MTime, so the next folder view retries (self-healing). We never read
-    the source on the mount, so a thumbnail costs a preview, never a file download.
+    write THAT, never reading the file itself (no download). A thumbnail costs a preview, never a
+    file download. On failure we write nothing and exit non-zero — tumbler.rc excludes the built-ins
+    from the mount, so there is NO file-reading fallback to download; the file simply shows a generic
+    icon (one brief retry rides out a transient blip).
   • local file (defensive — tumbler.rc means built-ins normally handle these) → delegate to the
     stock thumbnailer.
 
 Invoked by Tumbler as:  nixsurfer-nc-thumbnailer %i %o %s
-Baked env (nix wrapper): NC_MOUNT, NC_SERVER, NC_USER, NC_PASSWORD_FILE, NC_PLACEHOLDER_DIR,
-                         NC_GDKPIXBUF, NC_FFMPEGTHUMB.
+Baked env (nix wrapper): NC_MOUNT, NC_SERVER, NC_USER, NC_PASSWORD_FILE, NC_GDKPIXBUF, NC_FFMPEGTHUMB.
 """
 import base64
 import io
 import os
 import pathlib
-import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -85,34 +85,6 @@ def fetch_preview(fileid, size):
         return None
 
 
-def placeholder_for(size):
-    """Largest baked "cloud" placeholder <= the requested size, or None if none are baked."""
-    pdir = env("NC_PLACEHOLDER_DIR")
-    try:
-        sizes = sorted(int(n[:-4]) for n in os.listdir(pdir) if n.endswith(".png") and n[:-4].isdigit())
-    except OSError:
-        return None
-    if not sizes:
-        return None
-    pick = sizes[0]
-    for s in sizes:
-        if s <= size:
-            pick = s
-    return os.path.join(pdir, f"{pick}.png")
-
-
-def write_cloud_icon(outfile, size):
-    """Fail-safe: copy a cloud placeholder (no Thumb::MTime ⇒ re-tried on the next folder view)."""
-    src = placeholder_for(size)
-    if src:
-        try:
-            shutil.copyfile(src, outfile)
-            return 0
-        except OSError:
-            pass
-    return 1  # nothing written; Tumbler shows the generic icon — still no file download
-
-
 def write_preview(raw, outfile, srcpath, size):
     try:
         im = Image.open(io.BytesIO(raw)).convert("RGB")
@@ -134,14 +106,19 @@ def write_preview(raw, outfile, srcpath, size):
 
 
 def from_server(srcpath, mount, outfile, size):
-    """Mount file → server preview, never reading the file (no download)."""
+    """Mount file → server preview, never reading the file (no download). On failure write nothing
+    and exit non-zero: tumbler.rc excludes the built-ins from the mount, so there is no file-reading
+    fallback to download — the file shows a generic icon. One brief retry rides out a transient blip."""
     rel = srcpath[len(mount) + 1:]
-    fileid = fileid_for(rel)
-    if fileid:
-        raw = fetch_preview(fileid, size)
-        if raw and write_preview(raw, outfile, srcpath, size):
-            return 0
-    return write_cloud_icon(outfile, size)  # transient failure → cloud icon, retried next view
+    for attempt in range(2):
+        fileid = fileid_for(rel)
+        if fileid:
+            raw = fetch_preview(fileid, size)
+            if raw and write_preview(raw, outfile, srcpath, size):
+                return 0
+        if attempt == 0:
+            time.sleep(0.4)  # one short retry to ride out a transient network blip
+    return 1
 
 
 def delegate(infile, outfile, size):
