@@ -126,9 +126,8 @@
   # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
   nixsurfer.updateEngine.enable = true;
 
-  # --- Nextcloud: on-demand mount (rclone VFS; modules/nextcloud-mount.nix) --
-  nixsurfer.nextcloud.enable = true;
-  nixsurfer.nextcloud.cacheMaxSize = "40G"; # 128 GB SSD; meglaptop (64 GB) will lower this
+  # --- Nextcloud: on-demand mount + server-preview thumbnails (modules/nextcloud-*.nix) -----
+  nixsurfer.nextcloud.enable = true; # cache 15G / keep 5G disk free (fleet defaults)
 
   # --- Nix / nixpkgs --------------------------------------------------------
   nix.settings.experimental-features = [ "nix-command" "flakes" ];

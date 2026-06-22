@@ -14,11 +14,8 @@
 #                           on-demand downloads, so opening a video isn't a silent spinner
 #                           (modules/nextcloud-progress.py).
 #
-# Thumbnails are a SEPARATE follow-up: GNOME runs thumbnailers under bubblewrap with --unshare-all
-# (no network, not even localhost, and no access to the file/secret), so a preview-fetching
-# thumbnailer can't run there. The fix is a cache populator built against live server previews.
-# Until it lands we set Nautilus image thumbnails to "never" so browsing a photo/video folder on
-# the on-demand mount can't quietly download every file.
+# Thumbnails (GNOME shows server-rendered previews, no file download) live in
+# modules/nextcloud-thumbnails.nix.
 { config, lib, pkgs, ... }:
 
 let
@@ -87,8 +84,21 @@ in {
       '';
     };
     cacheMaxSize = lib.mkOption {
-      type = lib.types.str; default = "40G";
-      description = "Hard cap on the local VFS cache (LRU eviction). MUST stay below free disk.";
+      type = lib.types.str; default = "15G";
+      description = ''
+        Soft cap on the local VFS cache: a background cleaner evicts least-recently-used IDLE files
+        to stay under it. It only caps idle files — an OPEN file can't be evicted, so opening a
+        file bigger than this (or bigger than free disk) blows past the cap. The real disk backstop
+        is cacheMinFreeSpace.
+      '';
+    };
+    cacheMinFreeSpace = lib.mkOption {
+      type = lib.types.str; default = "5G";
+      description = ''
+        Keep at least this much FREE on the disk — rclone evicts idle cached files to stay above
+        it, so the cache can't fill the disk in normal use. A single file bigger than the free
+        space still can't be fully cached: its read fails (ENOSPC) rather than bricking the disk.
+      '';
     };
     cacheMaxAge = lib.mkOption {
       type = lib.types.str; default = "720h";
@@ -134,6 +144,7 @@ in {
           "--config %t/nextcloud-mount/rclone.conf"
           "--vfs-cache-mode full"
           "--vfs-cache-max-size ${cfg.cacheMaxSize}"
+          "--vfs-cache-min-free-space ${cfg.cacheMinFreeSpace}"
           "--vfs-cache-max-age ${cfg.cacheMaxAge}"
           "--vfs-cache-poll-interval 1m"
           "--dir-cache-time ${cfg.dirCacheTime}"
@@ -161,12 +172,5 @@ in {
         RestartSec = "5s";
       };
     };
-
-    # INTERIM (until the thumbnail cache-populator follow-up): don't auto-thumbnail, so browsing
-    # a photo/video folder on the on-demand mount can't quietly download every file. Flips to
-    # server-preview thumbnails when that lands. Merges with the dconf db in configuration.nix.
-    programs.dconf.profiles.user.databases = [
-      { settings."org/gnome/nautilus/preferences".show-image-thumbnails = "never"; }
-    ];
   };
 }
