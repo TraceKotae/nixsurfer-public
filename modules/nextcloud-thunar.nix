@@ -185,10 +185,16 @@ in {
 
     environment.systemPackages = [ thumbnailer thumbnailerEntry pkgs.ffmpegthumbnailer ];
 
-    # One file manager for the PoC: drop Nautilus (the update engine's terminal is gnome-console,
-    # not Nautilus, so nothing here depends on it) and make Thunar the default for folders.
-    environment.gnome.excludePackages = [ pkgs.nautilus ];
-    xdg.mime.defaultApplications."inode/directory" = "thunar.desktop";
+    # One file manager for the PoC: make Thunar the default for folders and remove Nautilus. Nautilus
+    # is not a direct package here — it rides in transitively via `papers` (the GNOME PDF viewer,
+    # supportNautilus=true), so dropping papers is what actually removes it; PDFs open in Brave
+    # instead (set as the application/pdf handler below). The update engine's terminal is
+    # gnome-console, not Nautilus, so nothing here depends on Nautilus.
+    environment.gnome.excludePackages = [ pkgs.nautilus pkgs.papers ];
+    xdg.mime.defaultApplications = {
+      "inode/directory" = "thunar.desktop";
+      "application/pdf" = "brave-browser.desktop";
+    };
 
     # /etc/xdg is first on XDG_CONFIG_DIRS, so this tumbler.rc wins over the package default.
     environment.etc."xdg/tumbler/tumbler.rc".text = tumblerRc;
