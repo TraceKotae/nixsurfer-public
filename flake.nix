@@ -37,8 +37,9 @@
         # On-demand Nextcloud mount (rclone VFS) for the fleet user.
         ./modules/nextcloud-mount.nix
 
-        # GNOME thumbnails for the mount via server previews (no file download).
-        ./modules/nextcloud-thumbnails.nix
+        # Thunar + Tumbler as the file manager: thumbnails for the mount via server previews
+        # (no file download); replaces Nautilus, whose sandboxed thumbnailer can't reach the net.
+        ./modules/nextcloud-thunar.nix
 
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.

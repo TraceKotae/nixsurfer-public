@@ -38,8 +38,10 @@
 
   # Trim the stock GNOME suite for weak hardware + an unexperienced user (ADR-0011):
   # cut default apps mum's PoC won't use, and disable heavy background daemons.
-  # KEPT: Files (nautilus), Console (kgx — the engine's terminal), Settings, Calculator,
-  # Text Editor, System Monitor, Disk Utility, and basic viewers (loupe/papers/showtime).
+  # KEPT: Console (kgx — the engine's terminal), Settings, Calculator, Text Editor, System Monitor,
+  # Disk Utility, and basic viewers (loupe/papers/showtime). The file manager is Thunar, not
+  # Nautilus (Nautilus is excluded in modules/nextcloud-thunar.nix — its sandboxed thumbnailer
+  # can't fetch Nextcloud previews; Tumbler can).
   environment.gnome.excludePackages = with pkgs; [
     epiphany gnome-music gnome-maps gnome-weather gnome-contacts gnome-calendar
     gnome-clocks gnome-characters gnome-logs gnome-connections simple-scan

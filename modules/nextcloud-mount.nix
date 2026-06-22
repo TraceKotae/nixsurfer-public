@@ -14,8 +14,8 @@
 #                           on-demand downloads, so opening a video isn't a silent spinner
 #                           (modules/nextcloud-progress.py).
 #
-# Thumbnails (GNOME shows server-rendered previews, no file download) live in
-# modules/nextcloud-thumbnails.nix.
+# Thumbnails (Thunar/Tumbler show server-rendered previews, no file download) live in
+# modules/nextcloud-thunar.nix.
 { config, lib, pkgs, ... }:
 
 let

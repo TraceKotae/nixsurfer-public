@@ -9,3 +9,5 @@ result
 result-*
 *.key
 .direnv/
+__pycache__/
+*.pyc
