@@ -78,8 +78,10 @@ let
   # above, Priority=0). So no file-reading thumbnailer EVER runs on the on-demand mount → it can
   # never download a file just to thumbnail it. Off the mount the built-ins work normally. Mount
   # files of a type we don't preview (PDFs/docs — out of scope) get a generic icon, never a
-  # download. `~/` is expanded by tumblerd in the user's session.
-  excl = "Excludes=~/${cfg.mountName}";
+  # download. We list the mount BOTH as `~/<name>` (tumblerd expands ~ in the user session) and as
+  # the absolute path, so a ~-expansion quirk can't silently drop the exclude (which would mean a
+  # built-in runs on the mount and downloads files).
+  excl = "Excludes=~/${cfg.mountName};${mount}";
   tumblerRc = ''
     # Managed by modules/nextcloud-thunar.nix. Every built-in thumbnailer Excludes the Nextcloud
     # mount so it never downloads a file to thumbnail it; on the mount only our DesktopThumbnailer
