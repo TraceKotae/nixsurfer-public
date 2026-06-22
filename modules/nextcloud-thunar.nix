@@ -170,7 +170,14 @@ in {
     services.tumbler.enable = true;
     services.gvfs.enable = true; # Thunar trash/mount/network (GNOME already enables; assert it)
 
-    environment.systemPackages = [ thumbnailer thumbnailerEntry pkgs.ffmpegthumbnailer ];
+    # NOTE: pkgs.ffmpegthumbnailer is deliberately NOT in systemPackages. It ships its own
+    # `ffmpegthumbnailer.thumbnailer` desktop thumbnailer for video/* which Tumbler picks OVER ours
+    # (tumbler.rc Excludes only restrain the built-in plugins, not external .thumbnailer files) — and
+    # it reads the file, so a mount video downloads in full just to thumbnail it. Leaving it out makes
+    # ours the only desktop video thumbnailer, so mount videos use the server preview (no download).
+    # The binary stays in the closure via the baked NC_FFMPEGTHUMB path (local-file delegate), and
+    # LOCAL video is still covered by Tumbler's own built-in FfmpegThumbnailer plugin.
+    environment.systemPackages = [ thumbnailer thumbnailerEntry ];
 
     # One file manager for the PoC: make Thunar the default for folders and remove Nautilus. Nautilus
     # is not a direct package here — it rides in transitively via `papers` (the GNOME PDF viewer,
