@@ -39,9 +39,10 @@
   # Trim the stock GNOME suite for weak hardware + an unexperienced user (ADR-0011):
   # cut default apps mum's PoC won't use, and disable heavy background daemons.
   # KEPT: Console (kgx — the engine's terminal), Settings, Calculator, Text Editor, System Monitor,
-  # Disk Utility, and basic viewers (loupe/papers/showtime). The file manager is Thunar, not
-  # Nautilus (Nautilus is excluded in modules/nextcloud-thunar.nix — its sandboxed thumbnailer
-  # can't fetch Nextcloud previews; Tumbler can).
+  # Disk Utility, and basic viewers (loupe/showtime; PDFs open in Brave). The file manager is
+  # PCManFM-Qt, not Nautilus (see modules/nextcloud-filemanager.nix / ADR-0013): Nautilus's
+  # sandboxed thumbnailer can't fetch Nextcloud previews, and Thunar (GTK3) can't open on a touch
+  # double-tap.
   environment.gnome.excludePackages = with pkgs; [
     epiphany gnome-music gnome-maps gnome-weather gnome-contacts gnome-calendar
     gnome-clocks gnome-characters gnome-logs gnome-connections simple-scan
@@ -77,28 +78,6 @@
       };
     }
   ];
-
-  # --- Touch: keep double-click, but make double-TAP actually register ------
-  # On the touchscreen two taps almost never land within GTK's default
-  # gtk-double-click-distance (5 px), so GTK scores them as two single clicks and a
-  # double-tap never opens a folder — Thunar is practically unusable by touch alone.
-  # (GNOME Files/Nautilus was GTK4 and tolerated this; Thunar is GTK3 and doesn't.)
-  # Single-click-to-open would "fix" it but mis-fires constantly while finger-
-  # scrolling, so instead we widen the allowed distance. This key is NOT in
-  # org.gnome.desktop.interface, so on Wayland GTK reads it from settings.ini (not
-  # gsettings); /etc/xdg is on XDG_CONFIG_DIRS, so this is the system-wide default
-  # (GTK merges settings.ini per-key, so themes/other keys are untouched). 30 px is
-  # forgiving for imprecise taps while the 400 ms time window still guards accidental
-  # opens; lower toward ~20 if compact list-view rows ever double-fire. GTK3 is the
-  # actual fix for Thunar; GTK4 gets the same value for consistency.
-  environment.etc."xdg/gtk-3.0/settings.ini".text = ''
-    [Settings]
-    gtk-double-click-distance=30
-  '';
-  environment.etc."xdg/gtk-4.0/settings.ini".text = ''
-    [Settings]
-    gtk-double-click-distance=30
-  '';
 
   # --- Hardware -------------------------------------------------------------
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)

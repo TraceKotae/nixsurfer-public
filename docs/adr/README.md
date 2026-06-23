@@ -30,3 +30,4 @@ never rewrite).
 | [0010](0010-disk-layout-and-install.md) | Disk layout & install (disko + nixos-anywhere, no encryption) | Proposed |
 | [0011](0011-desktop-and-locale.md) | Desktop & locale: GNOME/Wayland, German, zram | Proposed |
 | [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |
+| [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Proposed |

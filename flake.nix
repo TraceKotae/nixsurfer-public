@@ -37,9 +37,11 @@
         # On-demand Nextcloud mount (rclone VFS) for the fleet user.
         ./modules/nextcloud-mount.nix
 
-        # Thunar + Tumbler as the file manager: thumbnails for the mount via server previews
-        # (no file download); replaces Nautilus, whose sandboxed thumbnailer can't reach the net.
-        ./modules/nextcloud-thunar.nix
+        # PCManFM-Qt as the file manager: native touch (double-tap/scroll) + no-download
+        # server-preview thumbnails on the on-demand mount (custom thumbnailer + patched libfm-qt).
+        # Replaces Nautilus (sandboxed thumbnailer can't reach the net) and Thunar (GTK3 can't turn
+        # a touch double-tap into a double-click). See ADR-0013.
+        ./modules/nextcloud-filemanager.nix
 
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.
