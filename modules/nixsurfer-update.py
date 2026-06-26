@@ -39,12 +39,12 @@ console = Console()
 
 # ── freshness (Option B / ADR-0015) ─────────────────────────────────────────────
 def _nixpkgs_date() -> datetime.date | None:
-    """The running system's nixpkgs date, parsed from /etc/os-release's VERSION
-    (release.YYYYMMDD.shortrev …) — i.e. the package set the system is currently built from.
-    (VERSION_ID is just the release, e.g. "26.05", with no date — so we read VERSION.)"""
+    """The running system's nixpkgs date, parsed from /etc/os-release's BUILD_ID
+    (= the NixOS label, release.YYYYMMDD.shortrev) — i.e. the package set the system is built from.
+    (VERSION / VERSION_ID are only "26.05 (Yarara)" / "26.05" — no date; BUILD_ID carries it.)"""
     try:
         for line in open("/etc/os-release"):
-            if line.startswith("VERSION="):  # full version; VERSION_ID carries no date
+            if line.startswith("BUILD_ID="):  # the NixOS label; VERSION/VERSION_ID carry no date
                 m = re.search(r"(\d{8})", line.split("=", 1)[1])
                 if m:
                     return datetime.datetime.strptime(m.group(1), "%Y%m%d").date()
