@@ -32,7 +32,7 @@ from rich.text import Text
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
-RENOVATE_WEEKDAY = 0  # Mon — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
+RENOVATE_WEEKDAY = 4  # Fri — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
 
 console = Console()
 

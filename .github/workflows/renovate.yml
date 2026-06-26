@@ -5,14 +5,18 @@
 # A GitHub App token (not GITHUB_TOKEN) is required so Renovate's PRs actually trigger the flake-check
 # gate (GITHUB_TOKEN-authored PRs don't fire CI). NOTE: GitHub branch protection / platform auto-merge
 # need Pro on a PRIVATE repo, so we rely on Renovate's OWN automerge (it merges via API on a later run
-# once the check is green) — hence this action runs DAILY, to merge a green bump PR within ~a day.
+# once the check is green). So the schedule opens the bump Friday evening (Berlin), a second run an hour
+# later merges it once green, and a daily run is a safety net — landing the weekly update across the
+# weekend, when Daniel is around to catch a regression.
 name: renovate
 
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "17 4 * * *" # daily 04:17 UTC (~06:17 Berlin); off-peak minute. Daily = prompt automerge of
-                         # a green PR; the BUMP is weekly (renovate.json lockFileMaintenance, Mondays).
+    - cron: "17 17 * * 5" # Fri ~19:17 Berlin — open the weekly flake.lock bump (lockFileMaintenance window)
+    - cron: "17 19 * * 5" # Fri ~21:17 Berlin — merge it once flake-check is green
+    - cron: "17 9 * * *"  # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping. Never bumps:
+                          #                       the lock bump only fires inside the Friday-evening window.
 
 permissions:
   contents: read
