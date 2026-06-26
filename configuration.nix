@@ -109,14 +109,18 @@
     };
   };
 
-  # Show the on-screen keyboard only in TABLET mode (cover folded back / detached); hide it in LAPTOP
-  # mode (cover attached, use the physical keyboard). KWin DETECTS the mode
-  # (org.kde.KWin.TabletModeManager.tabletMode, with a tabletModeChanged signal) but does not gate
-  # the OSK itself on the Surface — so we mirror tabletMode -> VirtualKeyboard.enabled and follow the
-  # signal. busctl + dbus-monitor only (no extra deps). See the Surface tablet-mode switch in
-  # /proc/bus/input/devices (SW_TABLET_MODE).
-  systemd.user.services.nixsurfer-osk-tablet-gate = {
-    description = "Gate the on-screen keyboard on KWin tablet mode";
+  # React to KWin tablet-mode changes (org.kde.KWin.TabletModeManager.tabletMode + the tabletModeChanged
+  # signal). Two things KWin doesn't get right on the Surface by itself:
+  #  1. OSK — show the on-screen keyboard only in TABLET mode (cover folded back / detached), hide it in
+  #     LAPTOP mode (cover attached): mirror tabletMode -> VirtualKeyboard.enabled.
+  #  2. Rotation — KWin auto-rotates only InTabletMode, so in LAPTOP mode it reapplies the persisted
+  #     manual transform, which can get stuck at Rotated90 and flip the screen to portrait on every
+  #     keyboard attach. Force rotation.none on the laptop-mode edge (re-persists transform=Normal); in
+  #     tablet mode we leave rotation to KWin's sensor auto-rotate.
+  # busctl + dbus-monitor + kscreen-doctor only. See the Surface tablet-mode switch (SW_TABLET_MODE) in
+  # /proc/bus/input/devices.
+  systemd.user.services.nixsurfer-tablet-mode-gate = {
+    description = "Gate the on-screen keyboard + lock landscape on KWin tablet mode";
     wantedBy = [ "graphical-session.target" ];
     partOf = [ "graphical-session.target" ];
     after = [ "plasma-kwin_wayland.service" ];
@@ -124,19 +128,22 @@
     serviceConfig = {
       Restart = "on-failure";
       RestartSec = "5s";
-      ExecStart = pkgs.writeShellScript "nixsurfer-osk-tablet-gate" ''
+      ExecStart = pkgs.writeShellScript "nixsurfer-tablet-mode-gate" ''
         set -u
         busctl=${pkgs.systemd}/bin/busctl
+        kd=${pkgs.kdePackages.libkscreen}/bin/kscreen-doctor
         tabletmode() { "$busctl" --user get-property org.kde.KWin /org/kde/KWin org.kde.KWin.TabletModeManager tabletMode 2>/dev/null | { read -r _ v; printf '%s' "$v"; }; }
         setosk() { "$busctl" --user set-property org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard enabled b "$1" 2>/dev/null || true; }
+        laptop() { setosk false; "$kd" output.eDP-1.rotation.none 2>/dev/null || true; }  # keyboard on → OSK off, fixed landscape
+        tablet() { setosk true; }                                                          # keyboard off → OSK on, KWin sensor auto-rotates
         # initial sync — wait for KWin's DBus to be answerable
         for _ in $(seq 1 30); do
-          case "$(tabletmode)" in true) setosk true; break;; false) setosk false; break;; esac
+          case "$(tabletmode)" in true) tablet; break;; false) laptop; break;; esac
           sleep 1
         done
         ${pkgs.dbus}/bin/dbus-monitor --session "type='signal',interface='org.kde.KWin.TabletModeManager',member='tabletModeChanged'" 2>/dev/null |
         while read -r l; do
-          case "$l" in *"boolean true"*) setosk true;; *"boolean false"*) setosk false;; esac
+          case "$l" in *"boolean true"*) tablet;; *"boolean false"*) laptop;; esac
         done
       '';
     };
