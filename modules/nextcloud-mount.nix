@@ -14,8 +14,8 @@
 #                           on-demand downloads, so opening a video isn't a silent spinner
 #                           (modules/nextcloud-progress.py).
 #
-# Thumbnails (Thunar/Tumbler show server-rendered previews, no file download) live in
-# modules/nextcloud-thunar.nix.
+# Thumbnails (Dolphin shows server-rendered previews via a custom KIO plugin, no file download)
+# live in modules/nextcloud-filemanager.nix.
 { config, lib, pkgs, ... }:
 
 let
