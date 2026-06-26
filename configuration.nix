@@ -16,6 +16,19 @@
   networking.networkmanager.enable = true;
   hardware.enableRedistributableFirmware = true; # iwlwifi firmware for the AX201
 
+  # DNS: systemd-resolved is the unicast resolver, with its OWN mDNS responder OFF. avahi (printing,
+  # below) is already this host's mDNS responder; running two collides on <host>.local during wifi
+  # bring-up and can wedge the resolver, silently killing ALL DNS — including NetBird mesh DNS (the
+  # symptom that bit us here, and nixmain/zaneyos before us after enabling printing/avahi). So: avahi
+  # owns mDNS, resolved owns unicast (fixed upstreams + NetBird split-DNS), and NM doesn't shove
+  # DHCP-provided DNS into resolved.
+  services.resolved = {
+    enable = true;
+    settings.Resolve.MulticastDNS = false;
+  };
+  networking.networkmanager.dns = lib.mkForce "none";
+  networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+
   # WARNING: Wi-Fi is the ONLY link (no Ethernet port). Credentials are deliberately NOT
   # committed. Inject them at install time so the tablet is reachable on first boot — see
   # README.md ("Wi-Fi credentials"): drop a NetworkManager *.nmconnection (chmod 600) into
