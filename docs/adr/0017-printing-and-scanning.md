@@ -33,9 +33,13 @@ with a driverless stack, so we re-derive its mechanism (ADR-0001).
   the tablet changes networks.
 - Avahi opens UDP 5353 (mDNS) inbound — LAN-scoped, low risk. CUPS keeps its queue on localhost (it is
   not a network print server). Consistent with the device's posture (ADR-0006/0010).
-- **Untestable until on the printer's network** — wired declaratively now; validate (print + ADF/flatbed
-  scan → PDF) when the tablet moves to the printer's LAN. If that printer is not driverless, add
-  `services.printing.drivers` then.
+- **Validated on the printer LAN**: the resident printer is an HP OfficeJet Pro 9120e — fully driverless
+  (URF/PCLm/AirPrint), declared via `hardware.printers.ensurePrinters` with `model = "everywhere"` (no
+  vendor PPD) as the default queue; scanning confirmed via skanpage. Apps list only permanent queues, so
+  the declared queue (not CUPS's transient DNS-SD discovery) is what fixes "Save to PDF only".
+- **nss-mdns gap**: `getent`/CUPS don't resolve `.local` on the host (avahi does), so the deviceUri uses
+  the printer's **IP**, not its `dnssd://`/`.local` name. Mitigation: a DHCP reservation for the printer;
+  fixing nss-mdns later would allow the IP-independent `dnssd://` URI.
 
 ## Alternatives considered
 

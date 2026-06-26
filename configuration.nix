@@ -235,6 +235,19 @@
     nssmdns4 = true;                                      # resolve .local for printer/scanner discovery
     openFirewall = true;                                  # UDP 5353 (mDNS) — LAN-scoped
   };
+  # The resident printer — HP OfficeJet Pro 9120e (driverless AirPrint / IPP-Everywhere). Declared so a
+  # PERMANENT default queue exists: apps (Brave, LibreOffice) only list permanent CUPS queues, not the
+  # transient DNS-SD discoveries — which is why Ctrl+P offered "Save to PDF" only. model "everywhere" =
+  # driverless, no vendor PPD. deviceUri uses the printer's IP, not its .local/dnssd name, because
+  # nss-mdns isn't resolving .local on this host yet (avahi resolves it, the system resolver/CUPS don't),
+  # so .local fails at queue creation. → give the printer a DHCP reservation (or update this IP if it moves).
+  hardware.printers.ensureDefaultPrinter = "HP_OfficeJet_Pro_9120e";
+  hardware.printers.ensurePrinters = [{
+    name = "HP_OfficeJet_Pro_9120e";
+    description = "HP OfficeJet Pro 9120e";
+    deviceUri = "ipp://192.168.30.6:631/ipp/print";
+    model = "everywhere";
+  }];
   hardware.sane.enable = true;                           # SANE scanning
   hardware.sane.extraBackends = [ pkgs.sane-airscan ];   # driverless eSCL + WSD (network scanners)
   hardware.sane.disabledDefaultBackends = [ "escl" ];    # let airscan own eSCL (avoid the duplicate backend)
