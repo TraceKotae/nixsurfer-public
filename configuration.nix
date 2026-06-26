@@ -227,7 +227,7 @@
   # (so nothing changes when it moves to the printer's network); sane-airscan does driverless eSCL/WSD
   # scanning. No vendor drivers yet — add one to services.printing.drivers once the printer model is
   # known, if driverless falls short. The user is in lp + scanner (users.users.daniel). GUIs: print-manager
-  # (System Settings → Printers) + simple-scan, both in systemPackages above.
+  # (System Settings → Printers) + skanpage, both in systemPackages above.
   services.printing.enable = true;                       # CUPS
   services.ipp-usb.enable = true;                         # driverless USB-IPP printers (harmless if none attached)
   services.avahi = {
@@ -255,7 +255,7 @@
     spotify                                 # music
     libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
     rustdesk-flutter                        # ad-hoc remote support — Flutter build (Wayland capture); attended + manual (ADR-0016)
-    simple-scan kdePackages.print-manager   # scanning GUI (→ PDF via SANE) + KDE Printers KCM / print-queue applet (ADR-0017)
+    kdePackages.skanpage kdePackages.print-manager # scanning GUI (Kirigami → PDF via SANE) + KDE Printers KCM / print-queue applet (ADR-0017)
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 

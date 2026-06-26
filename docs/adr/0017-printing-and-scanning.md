@@ -22,13 +22,14 @@ with a driverless stack, so we re-derive its mechanism (ADR-0001).
 - **Driverless scanning**: SANE (`hardware.sane`) + `sane-airscan` for eSCL/WSD, with the built-in `escl`
   backend disabled (`disabledDefaultBackends`) so airscan owns eSCL and scanners aren't listed twice.
 - **KDE GUI**: `kdePackages.print-manager` (System Settings → Printers + the print-queue applet — KDE
-  needs this; nixmain's Hyprland doesn't) and **`simple-scan`** for scanning — the estate-proven,
-  one-button → multipage-PDF app, foolproof for a non-technical user. The user joins `lp` + `scanner`.
+  needs this; nixmain's Hyprland doesn't) and **`kdePackages.skanpage`** for scanning — the KDE-native
+  Kirigami app (touch-friendly, multipage PDF, OCR), matching the Plasma/touch identity. The user joins
+  `lp` + `scanner`.
 
 ## Consequences
 
 - Once on the printer's LAN, the printer/scanner appear automatically; the user adds the printer in
-  System Settings (or it is already discovered) and scans from simple-scan. Nothing to reconfigure when
+  System Settings (or it is already discovered) and scans from skanpage. Nothing to reconfigure when
   the tablet changes networks.
 - Avahi opens UDP 5353 (mDNS) inbound — LAN-scoped, low risk. CUPS keeps its queue on localhost (it is
   not a network print server). Consistent with the device's posture (ADR-0006/0010).
@@ -40,8 +41,7 @@ with a driverless stack, so we re-derive its mechanism (ADR-0001).
 
 - **Vendor drivers up front (hplip / gutenprint / etc.).** Deferred: the printer model isn't fixed yet
   and most modern network printers are driverless (IPP Everywhere). Add the specific driver when needed.
-- **skanpage (`kdePackages.skanpage`, KDE-native scan app).** Reasonable — no GTK, touch-native — but
-  simple-scan is the estate-proven, dead-simple choice, and "functional" outranks "native" here. Trivially
-  swappable.
+- **simple-scan (the estate / nixmain choice).** Proven and dead-simple, but it's a GTK app on a KDE
+  tablet; skanpage is the native, touch-first fit. simple-scan stays a trivial swap if skanpage disappoints.
 - **USB-only / no mDNS.** Rejected: the printer is on the network, and a non-technical user shouldn't
   hand-configure IPs; mDNS discovery is the whole point.
