@@ -34,12 +34,16 @@ with a driverless stack, so we re-derive its mechanism (ADR-0001).
 - Avahi opens UDP 5353 (mDNS) inbound — LAN-scoped, low risk. CUPS keeps its queue on localhost (it is
   not a network print server). Consistent with the device's posture (ADR-0006/0010).
 - **Validated on the printer LAN**: the resident printer is an HP OfficeJet Pro 9120e — fully driverless
-  (URF/PCLm/AirPrint), declared via `hardware.printers.ensurePrinters` with `model = "everywhere"` (no
-  vendor PPD) as the default queue; scanning confirmed via skanpage. Apps list only permanent queues, so
-  the declared queue (not CUPS's transient DNS-SD discovery) is what fixes "Save to PDF only".
-- **nss-mdns gap**: `getent`/CUPS don't resolve `.local` on the host (avahi does), so the deviceUri uses
-  the printer's **IP**, not its `dnssd://`/`.local` name. Mitigation: a DHCP reservation for the printer;
-  fixing nss-mdns later would allow the IP-independent `dnssd://` URI.
+  (URF/PCLm/AirPrint); scanning confirmed via skanpage. It's declared as the default queue so apps list it
+  (they show only permanent queues, not CUPS's transient DNS-SD discovery — the "Save to PDF only" symptom).
+- **nss-mdns gap → a oneshot, not `ensurePrinters`**: `getent`/CUPS can't resolve `.local` on the host
+  (`nsncd` doesn't reach `nss-mdns`; avahi resolves it directly). `hardware.printers.ensurePrinters` runs
+  `lpadmin -m everywhere`, which needs the system resolver to connect to the printer at creation, so it
+  can't use the `.local`/`dnssd` name. Instead `systemd.services.nixsurfer-printer` resolves the IP via
+  `avahi-resolve`, builds the IPP-Everywhere PPD over that IP, then pins the deviceUri to the `dnssd://`
+  name — which CUPS's own dnssd backend re-resolves via avahi at each print. So the printer needs **no
+  static IP / DHCP reservation**; the queue survives its address changing. (Fixing `nsncd`↔`nss-mdns`
+  later would let this collapse back to a plain `ensurePrinters` + `dnssd://`.)
 
 ## Alternatives considered
 
