@@ -49,10 +49,14 @@ that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
 - A bump that breaks the KIO plugin compile is caught before merge; a rare non-plugin build-only failure
   would automerge then fail on-device (non-destructive — old generation runs — and needs a manual lock fix).
 - One-time GitHub setup (outside this repo): **install the Renovate App on nixsurfer + add
-  `RENOVATE_APP_ID` / `RENOVATE_APP_PRIVATE_KEY`** (the App needs contents + pull-request write to open
-  and merge). **No branch protection** — it's unavailable on a free private repo; the gate is enforced by
-  Renovate's own automerge, which waits for `flake check` to be green before merging. Daniel keeps
-  direct-pushing config to `main`, unaffected.
+  `RENOVATE_APP_ID` (the App's numeric *App ID* — NOT the installation ID in the `/settings/installations/<id>`
+  URL) / `RENOVATE_APP_PRIVATE_KEY`** (generate a fresh key on the App page — an App can hold several).
+  The App needs **Contents + Pull requests + Workflows: write** (push/merge PRs, edit the workflow SHA
+  pins) and **Checks + Commit statuses: read** (so automerge can read the gate's result). Changing an
+  App's permissions requires **accepting the update on each installation** before they take effect.
+  **No branch protection** — unavailable on a free private repo; the gate is enforced by Renovate's own
+  automerge, which waits for `flake check` to be green before merging. Daniel keeps direct-pushing config
+  to `main`, unaffected.
 
 ## Alternatives considered
 
