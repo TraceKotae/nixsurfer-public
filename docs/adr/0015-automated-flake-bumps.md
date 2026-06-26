@@ -24,9 +24,12 @@ that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
   (Mondays 04:17 UTC), the `nix` manager + `lockFileMaintenance` bump `flake.lock` and open a PR. It runs
   under a **GitHub App token** (reusing manamesh's Renovate App), not `GITHUB_TOKEN` — whose PRs don't
   trigger CI, so the gate (and thus automerge) would never fire.
-- **Autonomous — automerge on green** (`automerge` + `platformAutomerge`): the PR merges the instant the
-  required check passes, no admin action; the PR + check are the visibility/record. **Major** nixpkgs/
-  nixos-hardware bumps (release migrations — stateVersion, kernel; ADR-0005) are held to PR-only.
+- **Autonomous — Renovate self-merges on green** (`automerge`; the action runs **daily**): GitHub branch
+  protection / platform auto-merge need **Pro on a private repo**, so instead of those, Renovate merges
+  the PR itself via API on a later run once `flake check` is green — no admin action. The bump is weekly
+  (lockFileMaintenance, Mondays); the daily runs only exist to merge a ready PR promptly (within ~a day).
+  The PR + check are the visibility/record. **Major** nixpkgs/nixos-hardware bumps (release migrations —
+  stateVersion, kernel; ADR-0005) are held to PR-only.
 - **Gate — `nix flake check`** (`.github/workflows/flake-check.yml`, on PRs to `main`): evaluates the
   nixosConfiguration (catches removed/renamed attrs — the common bump breakage) AND builds `checks.*`,
   which we make the custom **KIO thumbnail plugin** (`kio-nextcloud-thumbnail/package.nix`, exposed in
@@ -45,9 +48,11 @@ that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
   consented, on-device compile (ADR-0005).
 - A bump that breaks the KIO plugin compile is caught before merge; a rare non-plugin build-only failure
   would automerge then fail on-device (non-destructive — old generation runs — and needs a manual lock fix).
-- One-time GitHub setup (outside this repo): install the Renovate App + add `RENOVATE_APP_ID` /
-  `RENOVATE_APP_PRIVATE_KEY`; enable auto-merge; branch-protect `main` to require `flake check` with
-  **admin bypass** (so Daniel keeps direct-pushing config while Renovate PRs gate + automerge).
+- One-time GitHub setup (outside this repo): **install the Renovate App on nixsurfer + add
+  `RENOVATE_APP_ID` / `RENOVATE_APP_PRIVATE_KEY`** (the App needs contents + pull-request write to open
+  and merge). **No branch protection** — it's unavailable on a free private repo; the gate is enforced by
+  Renovate's own automerge, which waits for `flake check` to be green before merging. Daniel keeps
+  direct-pushing config to `main`, unaffected.
 
 ## Alternatives considered
 

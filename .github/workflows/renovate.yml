@@ -1,14 +1,18 @@
-# Self-hosted Renovate — the "producer" for the login update engine (ADR-0015). Weekly it bumps
-# flake.lock (the nix manager) and opens a PR that auto-merges once .github/workflows/flake-check.yml
-# goes green; the device's login engine then delivers it (ADR-0003). Mirrors manamesh's renovate.yml,
-# simplified to GitHub-hosted only. A GitHub App token (not GITHUB_TOKEN) is required so Renovate's
-# PRs actually trigger the flake-check gate (GITHUB_TOKEN-authored PRs don't fire CI → never automerge).
+# Self-hosted Renovate — the "producer" for the login update engine (ADR-0015). It bumps flake.lock
+# WEEKLY (the nix manager + lockFileMaintenance schedule in renovate.json) and opens a PR; Renovate
+# self-merges it once .github/workflows/flake-check.yml is green, then the device's login engine
+# delivers it (ADR-0003). Mirrors manamesh's renovate.yml, simplified to GitHub-hosted only.
+# A GitHub App token (not GITHUB_TOKEN) is required so Renovate's PRs actually trigger the flake-check
+# gate (GITHUB_TOKEN-authored PRs don't fire CI). NOTE: GitHub branch protection / platform auto-merge
+# need Pro on a PRIVATE repo, so we rely on Renovate's OWN automerge (it merges via API on a later run
+# once the check is green) — hence this action runs DAILY, to merge a green bump PR within ~a day.
 name: renovate
 
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "17 4 * * 1" # Mondays 04:17 UTC (~06:17 Berlin); off-peak minute so GitHub doesn't drop it.
+    - cron: "17 4 * * *" # daily 04:17 UTC (~06:17 Berlin); off-peak minute. Daily = prompt automerge of
+                         # a green PR; the BUMP is weekly (renovate.json lockFileMaintenance, Mondays).
 
 permissions:
   contents: read

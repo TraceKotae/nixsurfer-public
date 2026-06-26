@@ -8,11 +8,10 @@
   "nix": { "enabled": true },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["at any time"],
+    "schedule": ["before 6am on monday"],
     "automerge": true
   },
   "automerge": true,
-  "platformAutomerge": true,
   "labels": ["dependencies"],
   "separateMultipleMajor": true,
   "dependencyDashboard": true,
