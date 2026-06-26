@@ -72,6 +72,76 @@
     InputMethod=${pkgs.maliit-keyboard}/share/applications/com.github.maliit.keyboard.desktop
   '';
 
+  # German layout for the maliit on-screen keyboard. The physical keyboard's layout comes from
+  # services.xserver.xkb (de) above; maliit has its OWN layouts and defaults to English, so set its
+  # gschema (org.maliit.keyboard.maliit) via a dconf default. de QWERTZ (ä/ö/ü/ß) ships with maliit.
+  programs.dconf.enable = true;
+  programs.dconf.profiles.user.databases = [
+    {
+      settings."org/maliit/keyboard/maliit" = {
+        enabled-languages = [ "de" "en" ];
+        active-language = "de";
+      };
+    }
+  ];
+
+  # HiDPI scale for the Surface's 2736x1824 panel (the 1.8x auto-default leaves touch targets small).
+  # kscreen-doctor applies it live and KWin persists it per-user (~/.config/kwinoutputconfig.json),
+  # but there's no clean SYSTEM-declarative kscreen config without plasma-manager — so a login-time
+  # oneshot sets it each graphical session (idempotent; also gives a fresh fleet machine the right
+  # scale on first boot). Retries until the output exists.
+  systemd.user.services.nixsurfer-display-scale = {
+    description = "Set the eDP-1 display scale (HiDPI Surface)";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "plasma-kwin_wayland.service" ];
+    unitConfig.ConditionUser = "daniel";
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = pkgs.writeShellScript "nixsurfer-display-scale" ''
+        kd=${pkgs.kdePackages.libkscreen}/bin/kscreen-doctor
+        for _ in $(seq 1 15); do
+          if "$kd" -o 2>/dev/null | grep -q eDP-1; then exec "$kd" output.eDP-1.scale.2; fi
+          sleep 1
+        done
+      '';
+    };
+  };
+
+  # Show the on-screen keyboard only in TABLET mode (cover folded back / detached); hide it in LAPTOP
+  # mode (cover attached, use the physical keyboard). KWin DETECTS the mode
+  # (org.kde.KWin.TabletModeManager.tabletMode, with a tabletModeChanged signal) but does not gate
+  # the OSK itself on the Surface — so we mirror tabletMode -> VirtualKeyboard.enabled and follow the
+  # signal. busctl + dbus-monitor only (no extra deps). See the Surface tablet-mode switch in
+  # /proc/bus/input/devices (SW_TABLET_MODE).
+  systemd.user.services.nixsurfer-osk-tablet-gate = {
+    description = "Gate the on-screen keyboard on KWin tablet mode";
+    wantedBy = [ "graphical-session.target" ];
+    partOf = [ "graphical-session.target" ];
+    after = [ "plasma-kwin_wayland.service" ];
+    unitConfig.ConditionUser = "daniel";
+    serviceConfig = {
+      Restart = "on-failure";
+      RestartSec = "5s";
+      ExecStart = pkgs.writeShellScript "nixsurfer-osk-tablet-gate" ''
+        set -u
+        busctl=${pkgs.systemd}/bin/busctl
+        tabletmode() { "$busctl" --user get-property org.kde.KWin /org/kde/KWin org.kde.KWin.TabletModeManager tabletMode 2>/dev/null | { read -r _ v; printf '%s' "$v"; }; }
+        setosk() { "$busctl" --user set-property org.kde.KWin /VirtualKeyboard org.kde.kwin.VirtualKeyboard enabled b "$1" 2>/dev/null || true; }
+        # initial sync — wait for KWin's DBus to be answerable
+        for _ in $(seq 1 30); do
+          case "$(tabletmode)" in true) setosk true; break;; false) setosk false; break;; esac
+          sleep 1
+        done
+        ${pkgs.dbus}/bin/dbus-monitor --session "type='signal',interface='org.kde.KWin.TabletModeManager',member='tabletModeChanged'" 2>/dev/null |
+        while read -r l; do
+          case "$l" in *"boolean true"*) setosk true;; *"boolean false"*) setosk false;; esac
+        done
+      '';
+    };
+  };
+
   # --- Hardware -------------------------------------------------------------
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
   hardware.sensor.iio.enable = true; # accelerometer/gyro -> screen auto-rotation (tablet)
