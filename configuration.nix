@@ -156,6 +156,20 @@
   zramSwap.enable = true;
   zramSwap.algorithm = "zstd"; # default memoryPercent = 50 (~4 GiB on 8 GiB RAM)
 
+  # --- Audio: PipeWire (the system audio stack — a first-class concern, owned here) ------
+  # Needed for ANY sound regardless of which apps are installed. plasma6 only turns on the bare
+  # PipeWire daemon (for the screen-share portal), NOT the audio bridges — so out of the box the
+  # tablet has no working sink. We take full ownership: ALSA + the PulseAudio compat layer give every
+  # app a sink (Spotify, browsers, system sounds); 32-bit support covers the odd 32-bit binary;
+  # wireplumber (the session manager) is on by default; rtkit grants realtime priority.
+  security.rtkit.enable = true;
+  services.pipewire = {
+    enable = true;             # full ownership — don't lean on plasma6's partial mkDefault
+    alsa.enable = true;
+    alsa.support32Bit = true;
+    pulse.enable = true;
+  };
+
   # --- Users ----------------------------------------------------------------
   # No password in the repo (ADR-0006): the hash is staged at install via --extra-files at
   # /etc/nixsurfer/daniel-pw (mkpasswd -m sha-512). NixMain's key (keys/nixmain.pub) is trusted
