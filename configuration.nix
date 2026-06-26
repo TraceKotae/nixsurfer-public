@@ -50,7 +50,7 @@
     oxygen                      # legacy theme — unused (Breeze is the default)
     kdeconnect-kde              # phone-pairing daemon — unused on the PoC
     plasma-vault                # encrypted vaults — unused
-    krdp                        # remote desktop — we reach the box via SSH/NetBird (cf. gnome-remote-desktop)
+    krdp                        # KDE's RDP server — unused; admin is SSH/NetBird, ad-hoc GUI support is RustDesk (ADR-0016)
   ];
 
   # Plasma tuning, declarative via /etc/xdg (KDE reads it as the system-default config layer, so no
@@ -230,6 +230,7 @@
     thunderbird                             # email
     spotify                                 # music
     libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
+    rustdesk-flutter                        # ad-hoc remote support — Flutter build (Wayland capture); attended + manual (ADR-0016)
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 
