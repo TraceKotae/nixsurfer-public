@@ -185,7 +185,7 @@
   users.users.daniel = {
     isNormalUser = true;
     description = "Daniel";
-    extraGroups = [ "wheel" "networkmanager" "video" ];
+    extraGroups = [ "wheel" "networkmanager" "video" "lp" "scanner" ]; # lp/scanner: printing + SANE (ADR-0017)
     hashedPasswordFile = "/etc/nixsurfer/daniel-pw";
     openssh.authorizedKeys.keyFiles = [ ./keys/nixmain.pub ];
   };
@@ -222,6 +222,23 @@
   # --- Nextcloud: on-demand mount + server-preview thumbnails (modules/nextcloud-*.nix) -----
   nixsurfer.nextcloud.enable = true; # cache 15G / keep 5G disk free (fleet defaults)
 
+  # --- Printing & scanning: driverless, network-first (ADR-0017) ------------
+  # CUPS + Avahi mDNS auto-discover IPP-Everywhere/AirPrint printers on whatever LAN the tablet is on
+  # (so nothing changes when it moves to the printer's network); sane-airscan does driverless eSCL/WSD
+  # scanning. No vendor drivers yet — add one to services.printing.drivers once the printer model is
+  # known, if driverless falls short. The user is in lp + scanner (users.users.daniel). GUIs: print-manager
+  # (System Settings → Printers) + simple-scan, both in systemPackages above.
+  services.printing.enable = true;                       # CUPS
+  services.ipp-usb.enable = true;                         # driverless USB-IPP printers (harmless if none attached)
+  services.avahi = {
+    enable = true;
+    nssmdns4 = true;                                      # resolve .local for printer/scanner discovery
+    openFirewall = true;                                  # UDP 5353 (mDNS) — LAN-scoped
+  };
+  hardware.sane.enable = true;                           # SANE scanning
+  hardware.sane.extraBackends = [ pkgs.sane-airscan ];   # driverless eSCL + WSD (network scanners)
+  hardware.sane.disabledDefaultBackends = [ "escl" ];    # let airscan own eSCL (avoid the duplicate backend)
+
   # --- Nix / nixpkgs --------------------------------------------------------
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
   nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
@@ -238,6 +255,7 @@
     spotify                                 # music
     libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
     rustdesk-flutter                        # ad-hoc remote support — Flutter build (Wayland capture); attended + manual (ADR-0016)
+    simple-scan kdePackages.print-manager   # scanning GUI (→ PDF via SANE) + KDE Printers KCM / print-queue applet (ADR-0017)
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 

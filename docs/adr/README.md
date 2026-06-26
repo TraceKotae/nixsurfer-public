@@ -33,3 +33,4 @@ never rewrite).
 | [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
 | [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted |
 | [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed |
+| [0017](0017-printing-and-scanning.md) | Printing & scanning: driverless, network-first | Accepted |

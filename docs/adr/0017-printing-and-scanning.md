@@ -1,0 +1,47 @@
+# 17. Printing & scanning: driverless, network-first
+
+- Status: Accepted
+- Date: 2026-06-26
+- Deciders: Daniel
+
+## Context
+
+The tablet needs working printing and scanning for the user. The target printer is a network device
+(currently on a different LAN; nixsurfer will move to it later), and the user is non-technical — so the
+setup must be zero-config: discover and use the printer/scanner with no per-device driver fiddling, and
+keep working when the tablet changes networks. nixmain (`~/zaneyos`) already solves this in the estate
+with a driverless stack, so we re-derive its mechanism (ADR-0001).
+
+## Decision
+
+- **Driverless printing**: CUPS (`services.printing`) + Avahi mDNS (`services.avahi` + `nssmdns4` +
+  `openFirewall`) auto-discover IPP-Everywhere / AirPrint printers on whatever LAN the tablet is on —
+  network-agnostic, so moving to the printer's network needs no config change. `services.ipp-usb` covers
+  the driverless USB-IPP case too. **No vendor drivers shipped yet**; the right one
+  (`services.printing.drivers`) is added once the printer model is known, *if* driverless falls short.
+- **Driverless scanning**: SANE (`hardware.sane`) + `sane-airscan` for eSCL/WSD, with the built-in `escl`
+  backend disabled (`disabledDefaultBackends`) so airscan owns eSCL and scanners aren't listed twice.
+- **KDE GUI**: `kdePackages.print-manager` (System Settings → Printers + the print-queue applet — KDE
+  needs this; nixmain's Hyprland doesn't) and **`simple-scan`** for scanning — the estate-proven,
+  one-button → multipage-PDF app, foolproof for a non-technical user. The user joins `lp` + `scanner`.
+
+## Consequences
+
+- Once on the printer's LAN, the printer/scanner appear automatically; the user adds the printer in
+  System Settings (or it is already discovered) and scans from simple-scan. Nothing to reconfigure when
+  the tablet changes networks.
+- Avahi opens UDP 5353 (mDNS) inbound — LAN-scoped, low risk. CUPS keeps its queue on localhost (it is
+  not a network print server). Consistent with the device's posture (ADR-0006/0010).
+- **Untestable until on the printer's network** — wired declaratively now; validate (print + ADF/flatbed
+  scan → PDF) when the tablet moves to the printer's LAN. If that printer is not driverless, add
+  `services.printing.drivers` then.
+
+## Alternatives considered
+
+- **Vendor drivers up front (hplip / gutenprint / etc.).** Deferred: the printer model isn't fixed yet
+  and most modern network printers are driverless (IPP Everywhere). Add the specific driver when needed.
+- **skanpage (`kdePackages.skanpage`, KDE-native scan app).** Reasonable — no GTK, touch-native — but
+  simple-scan is the estate-proven, dead-simple choice, and "functional" outranks "native" here. Trivially
+  swappable.
+- **USB-only / no mDNS.** Rejected: the printer is on the network, and a non-technical user shouldn't
+  hand-configure IPs; mDNS discovery is the whole point.
