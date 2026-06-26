@@ -1,6 +1,6 @@
 # 14. Switch to KDE Plasma 6 + Dolphin with a no-download KIO thumbnailer
 
-- Status: Proposed (trial on branch `plasma6`; `main` stays GNOME)
+- Status: Accepted — validated on-device 2026-06-26; merged to `main` (`gnome-baseline` tag kept as the revert point)
 - Date: 2026-06-26
 - Deciders: Daniel
 - Supersedes the desktop choice in ADR-0011 (GNOME/Wayland) and the file-manager choice in ADR-0013
@@ -68,6 +68,21 @@ no-download previews in Dolphin require **our own KIO plugin** plus a way to sto
   **maliit OSK** is the biggest (less turnkey on NixOS — GDM covers the *login* screen regardless);
   tablet **auto-rotation** reliability on Plasma 6 convertibles is mixed; niche MIME types only the
   disabled built-ins handled show generic icons (safe: no download).
+
+## Validation (on-device, 2026-06-26)
+
+Deployed to nixsurfer and validated in a live Plasma 6 Wayland session (GDM):
+
+- **No-download thumbnails (the hard requirement): confirmed.** With the freedesktop cache cleared,
+  browsing `~/Nextcloud/PhoneSync/Camera` generated 218 fresh thumbnails while rclone's transfer
+  counter stayed at **0 bytes** (the ~2 MB photos would have shown ~450 MB had they been read). The
+  KIO plugin fetches server previews; the file is never downloaded.
+- **On-screen keyboard (the main risk): works** — maliit appears on text fields in-session (GDM
+  covers the login screen). Verify in normal use: German layout (ä/ö/ü/ß) and auto-show in Brave/Firefox.
+- **Auto-rotation: works.**
+- **Confirmed:** `dolphinrc` enables only our plugin; Baloo disabled (`balooctl6`: "currently
+  disabled", no process); 1 h lock; the KIO plugin is on `QT_PLUGIN_PATH`; the update autostart fires
+  under `OnlyShowIn=KDE`.
 
 ## Alternatives considered
 

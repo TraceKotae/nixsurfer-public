@@ -31,4 +31,4 @@ never rewrite).
 | [0011](0011-desktop-and-locale.md) | Desktop & locale: GNOME/Wayland, German, zram | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
 | [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |
 | [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
-| [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Proposed |
+| [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted |
