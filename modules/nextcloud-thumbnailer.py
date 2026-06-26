@@ -1,19 +1,20 @@
-"""nixsurfer Nextcloud thumbnailer for Tumbler (Thunar's thumbnail service).
+"""nixsurfer Nextcloud thumbnailer — the no-download engine behind the file manager's thumbnails.
 
-Unlike GNOME, Tumbler runs .thumbnailer Exec commands UN-sandboxed: this script gets the file's
-REAL path and has network access. And tumbler.rc tells every BUILT-IN thumbnailer to Exclude the
-mount, so on the Nextcloud mount THIS is the only thumbnailer Tumbler will run — no built-in ever
-reads (downloads) a mounted file. So one small script does it all, no placeholder/populator:
+Execed by our KIO::ThumbnailCreator plugin (kio-nextcloud-thumbnail/, ADR-0014) with the freedesktop
+`%i %o %s` argv. KIO runs that plugin in its `thumbnail` worker UN-sandboxed (unlike GNOME's bwrap'd
+thumbnailers), so this script gets the file's REAL path and has network access. (Earlier it was
+driven the same way by libfm-qt/PCManFM-Qt — ADR-0013 — and before that Tumbler; the script is
+deliberately DE-independent.) One small script does it all, no placeholder/populator:
 
   • file under the mount → ask Nextcloud for its server-rendered preview (by fileId, a few KB) and
     write THAT, never reading the file itself (no download). A thumbnail costs a preview, never a
-    file download. On failure we write nothing and exit non-zero — tumbler.rc excludes the built-ins
-    from the mount, so there is NO file-reading fallback to download; the file simply shows a generic
-    icon (one brief retry rides out a transient blip).
-  • local file (defensive — tumbler.rc means built-ins normally handle these) → delegate to the
-    stock thumbnailer.
+    file download. On failure we write nothing and exit non-zero; /etc/xdg/dolphinrc enables ONLY this
+    plugin for the mount's image/video types (the file-reading built-ins are disabled), so there is NO
+    fallback that would download — the file just shows a generic icon (one brief retry rides out a
+    transient blip).
+  • local / off-mount file → delegate to the stock thumbnailer (gdk-pixbuf / ffmpegthumbnailer).
 
-Invoked by Tumbler as:  nixsurfer-nc-thumbnailer %i %o %s
+Invoked as:  nixsurfer-nc-thumbnailer %i %o %s
 Baked env (nix wrapper): NC_MOUNT, NC_SERVER, NC_USER, NC_PASSWORD_FILE, NC_GDKPIXBUF, NC_FFMPEGTHUMB.
 """
 import base64

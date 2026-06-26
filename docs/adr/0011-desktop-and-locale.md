@@ -1,6 +1,6 @@
 # 11. Desktop & locale: GNOME/Wayland, German, zram
 
-- Status: Proposed
+- Status: Superseded by ADR-0014 (desktop is now KDE Plasma 6; locale/zram decisions still stand)
 - Date: 2026-06-21
 - Deciders: Daniel
 

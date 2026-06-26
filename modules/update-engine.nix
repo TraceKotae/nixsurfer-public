@@ -2,7 +2,7 @@
 #
 # Two halves:
 #   • nixsurfer-update       — USER-facing Python/Rich orchestrator (modules/nixsurfer-update.py),
-#                              autostarted at every GNOME login and runnable by hand. Owns the UX:
+#                              autostarted at every Plasma login and runnable by hand. Owns the UX:
 #                              a 10s boot-settle countdown, a network gate, the consent prompt, the
 #                              live nix-output-monitor build view, and a sleep-to-close (no blocking
 #                              `read`). Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
@@ -194,8 +194,8 @@ let
     '';
   };
 
-  # Autostart launcher: wait for gnome-shell to settle past the login overview, then open the
-  # fullscreen terminal running the orchestrator (which closes itself when done).
+  # Autostart launcher: wait for the Plasma session to settle, then open the fullscreen terminal
+  # running the orchestrator (which closes itself when done).
   loginLauncher = pkgs.writeShellScript "nixsurfer-update-login" ''
     sleep ${toString cfg.launchDelaySeconds}
     exec ${cfg.terminal} ${nixsurfer-update}/bin/nixsurfer-update
@@ -233,16 +233,16 @@ in {
     terminal = lib.mkOption {
       type = lib.types.str; default = "${pkgs.kitty}/bin/kitty --start-as=fullscreen --";
       description = ''
-        Terminal + arg prefix that runs nixsurfer-update at login. kitty is used (not kgx)
-        because it CLOSES when the script exits and opens fullscreen with focus; gnome-console
-        keeps the window open showing the exit status.
+        Terminal + arg prefix that runs nixsurfer-update at login. kitty is used because it opens
+        fullscreen with focus and CLOSES when the script exits (so the update window disappears when
+        done) — behaviour the desktop's default terminal didn't give us cleanly.
       '';
     };
     launchDelaySeconds = lib.mkOption {
       type = lib.types.int; default = 3;
       description = ''
-        Seconds to wait before opening the update window, so gnome-shell finishes its login
-        transition first — otherwise the window opens while the overview is up and gets framed.
+        Seconds to wait before opening the update window, so the Plasma session finishes its
+        login transition first — otherwise the window can open before the desktop is ready.
       '';
     };
   };
@@ -285,7 +285,10 @@ in {
 
     systemd.tmpfiles.rules = [ "d ${cfg.workDir} 0700 root root - -" ];
 
-    # Open a terminal running nixsurfer-update at EVERY GNOME login (per-user, as daniel).
+    # Open a terminal running nixsurfer-update at EVERY Plasma login (per-user, as daniel). KDE only
+    # honours autostart entries whose OnlyShowIn names KDE — a GNOME value here would SILENTLY skip
+    # the updater, so the whole engine would never fire. (XDG_CURRENT_DESKTOP=KDE in a Plasma session,
+    # regardless of GDM being the display manager.) See ADR-0014.
     environment.etc."xdg/autostart/nixsurfer-update.desktop".text = ''
       [Desktop Entry]
       Type=Application
@@ -293,8 +296,7 @@ in {
       Comment=Check for and install system updates (consented)
       Exec=${loginLauncher}
       Terminal=false
-      OnlyShowIn=GNOME;
-      X-GNOME-Autostart-enabled=true
+      OnlyShowIn=KDE;
       NoDisplay=true
     '';
   };

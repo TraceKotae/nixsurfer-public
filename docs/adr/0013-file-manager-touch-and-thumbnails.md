@@ -1,6 +1,6 @@
 # 13. File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt)
 
-- Status: Proposed
+- Status: Superseded by ADR-0014 (file manager is now Dolphin + a custom KIO thumbnail plugin)
 - Date: 2026-06-23
 - Deciders: Daniel
 - Supersedes the file-manager choice in the on-demand-thumbnails work (was Thunar + Tumbler)

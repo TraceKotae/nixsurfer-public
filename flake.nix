@@ -28,7 +28,7 @@
         # Hardware audit: initrd modules, Intel microcode, platform.
         ./hardware-configuration.nix
 
-        # System: bootloader, GNOME, networking, users, SSH, zram, NetBird, hardening.
+        # System: bootloader, KDE Plasma 6, networking, users, SSH, zram, NetBird, hardening.
         ./configuration.nix
 
         # The login-triggered local update engine (ADR-0003/0004/0007).
@@ -37,10 +37,10 @@
         # On-demand Nextcloud mount (rclone VFS) for the fleet user.
         ./modules/nextcloud-mount.nix
 
-        # PCManFM-Qt as the file manager: native touch (double-tap/scroll) + no-download
-        # server-preview thumbnails on the on-demand mount (custom thumbnailer + patched libfm-qt).
-        # Replaces Nautilus (sandboxed thumbnailer can't reach the net) and Thunar (GTK3 can't turn
-        # a touch double-tap into a double-click). See ADR-0013.
+        # Dolphin as the file manager + a custom KIO thumbnail plugin: no-download server-preview
+        # thumbnails on the on-demand mount (the plugin execs the same thumbnailer libfm-qt used).
+        # /etc/xdg/dolphinrc disables KIO's file-reading built-ins so the mount is never downloaded.
+        # See ADR-0014.
         ./modules/nextcloud-filemanager.nix
 
         # Stamp the running config's git revision so the cheap login-time check can compare

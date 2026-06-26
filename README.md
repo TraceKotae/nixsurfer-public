@@ -18,7 +18,7 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 | File | Purpose |
 |------|---------|
 | `flake.nix` | Inputs (nixpkgs 26.05, nixos-hardware, disko) + the `nixsurfer` host; stamps `system.configurationRevision`. |
-| `configuration.nix` | systemd-boot, GNOME/Wayland, German keyboard, NetworkManager, **hardened** users/SSH, NetBird, zram. |
+| `configuration.nix` | systemd-boot, KDE Plasma 6/Wayland, German keyboard, NetworkManager, **hardened** users/SSH, NetBird, zram. |
 | `hardware-configuration.nix` | Kernel modules, Intel microcode, platform (hand-authored from a live audit). |
 | `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes (no encryption). |
 | `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
@@ -32,7 +32,7 @@ passphrase is a usability/lockout burden.
 
 ## How updates work (day-2)
 
-There is **no unattended daemon**. At every GNOME login a terminal opens and runs
+There is **no unattended daemon**. At every login a terminal opens and runs
 `nixsurfer-login`:
 
 1. waits for the network (≤5 min),

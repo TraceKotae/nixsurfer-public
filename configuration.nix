@@ -1,6 +1,6 @@
 # System configuration for nixsurfer (Microsoft Surface Pro 7+).
 # Pairs with flake.nix, hardware-configuration.nix, disko.nix and modules/update-engine.nix.
-# Faithful to the previous Arch system: GNOME/Wayland, German keyboard, Europe/Berlin.
+# Was the Arch lineage's GNOME/Wayland; now KDE Plasma 6/Wayland (ADR-0014). German keyboard, Europe/Berlin.
 
 { config, lib, pkgs, ... }:
 
@@ -31,53 +31,46 @@
     options = "terminate:ctrl_alt_bksp";
   };
 
-  # --- Desktop: GNOME on Wayland (matches Arch; best touch UX for the Surface) ---
+  # --- Desktop: KDE Plasma 6 on Wayland (ADR-0014; Windows-like for the PoC, native Dolphin FM) ---
+  # GDM (not SDDM) stays as the display manager: GDM's Wayland greeter has a working on-screen
+  # keyboard, whereas SDDM's is broken on NixOS Plasma 6 — and login OSK is essential on a
+  # keyboard-less tablet. xserver stays for XWayland + an X11 fallback session.
   services.xserver.enable = true;
   services.displayManager.gdm.enable = true;
-  services.desktopManager.gnome.enable = true;
+  services.desktopManager.plasma6.enable = true;
+  services.desktopManager.plasma6.enableQt5Integration = false; # no Qt5 app in use — drop the Qt5 libs
 
-  # Trim the stock GNOME suite for weak hardware + an unexperienced user (ADR-0011):
-  # cut default apps mum's PoC won't use, and disable heavy background daemons.
-  # KEPT: Console (kgx — the engine's terminal), Settings, Calculator, Text Editor, System Monitor,
-  # Disk Utility, and basic viewers (loupe/showtime; PDFs open in Brave). The file manager is
-  # PCManFM-Qt, not Nautilus (see modules/nextcloud-filemanager.nix / ADR-0013): Nautilus's
-  # sandboxed thumbnailer can't fetch Nextcloud previews, and Thunar (GTK3) can't open on a touch
-  # double-tap.
-  environment.gnome.excludePackages = with pkgs; [
-    epiphany gnome-music gnome-maps gnome-weather gnome-contacts gnome-calendar
-    gnome-clocks gnome-characters gnome-logs gnome-connections simple-scan
-    baobab gnome-tecla gnome-font-viewer yelp decibels snapshot sushi seahorse
-    gnome-tour gnome-user-docs gnome-color-manager
+  # Trim the stock Plasma suite for weak hardware + an unexperienced user (ADR-0014; mirrors the old
+  # GNOME trim). KEPT: Dolphin (the FM — modules/nextcloud-filemanager.nix), Okular (PDF), Konsole,
+  # Kate, Gwenview, Ark, Spectacle, System Settings, Plasma System Monitor.
+  environment.plasma6.excludePackages = with pkgs.kdePackages; [
+    elisa                       # music player — unused (cf. dropped gnome-music)
+    khelpcenter                 # help center — unused (cf. dropped yelp)
+    plasma-browser-integration  # browser-extension bridge — unused (we use Firefox/Brave directly)
+    oxygen                      # legacy theme — unused (Breeze is the default)
+    kdeconnect-kde              # phone-pairing daemon — unused on the PoC
+    plasma-vault                # encrypted vaults — unused
+    krdp                        # remote desktop — we reach the box via SSH/NetBird (cf. gnome-remote-desktop)
   ];
-  services.gnome = {
-    localsearch.enable = false;             # Tracker file indexing — constant CPU/IO on 8 GB
-    tinysparql.enable = false;              # Tracker store (nothing left to index)
-    rygel.enable = false;                   # DLNA media server — unused
-    gnome-remote-desktop.enable = false;    # we reach the box via SSH/NetBird
-    gnome-user-share.enable = false;        # local WebDAV/file sharing — unused
-    gnome-online-accounts.enable = false;   # no online-account sync (no Evolution/Calendar)
-    gnome-initial-setup.enable = false;     # user is provisioned declaratively; skip the wizard
-    gnome-browser-connector.enable = false; # extensions.gnome.org connector — unused
-  };
-  # The gnome module hard-enables evolution-data-server, which UNCONDITIONALLY installs the
-  # Evolution app bundle (+ addressbook/calendar daemons). No mail/calendar/contacts here, so
-  # force the whole backend off — app and daemons are dead weight on 8 GB.
-  programs.evolution.enable = false;
-  services.gnome.evolution-data-server.enable = lib.mkForce false;
-  services.dleyna.enable = false; # DLNA/UPnP backend (rygel family) — unused
 
-  # GNOME opens the Activities overview ("choose your workspace") at every login, which frames
-  # the autostart update window. The no-overview extension makes login go straight to the active
-  # desktop (a better default for an unexperienced user anyway).
-  programs.dconf.profiles.user.databases = [
-    {
-      settings = {
-        "org/gnome/shell".enabled-extensions = [ "no-overview@fthx" ];
-        # Lock the screen only after 1 h idle — the 5-minute default was locking too eagerly.
-        "org/gnome/desktop/session".idle-delay = lib.gvariant.mkUint32 3600;
-      };
-    }
-  ];
+  # Plasma tuning, declarative via /etc/xdg (KDE reads it as the system-default config layer, so no
+  # home-manager/plasma-manager needed). These set fleet DEFAULTS the user can still override.
+  environment.etc."xdg/baloofilerc".text = ''
+    [Basic Settings]
+    Indexing-Enabled=false
+  '';                                       # Baloo = Plasma's file indexer (Tracker analog); off on 8 GB
+  environment.etc."xdg/kscreenlockerrc".text = ''
+    [Daemon]
+    Autolock=true
+    Timeout=60
+  '';                                       # lock only after 1 h idle (Timeout is in MINUTES) — was the GNOME idle-delay
+  # On-screen keyboard for the in-session Plasma Wayland compositor. This is the main touch risk vs
+  # GNOME (maliit is less turnkey on NixOS) — VERIFY on-device; GDM covers the login screen regardless.
+  # If the in-session keyboard doesn't appear, confirm the maliit .desktop basename on the device.
+  environment.etc."xdg/kwinrc".text = ''
+    [Wayland]
+    InputMethod=${pkgs.maliit-keyboard}/share/applications/com.github.maliit.keyboard.desktop
+  '';
 
   # --- Hardware -------------------------------------------------------------
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
@@ -144,7 +137,12 @@
   nixpkgs.config.allowUnfree = true;
 
   # --- Packages: CLI seeds + browsers (Firefox + Brave, per the trim choice) -
-  environment.systemPackages = with pkgs; [ git vim wget curl htop firefox brave gnomeExtensions.no-overview ];
+  # maliit-keyboard = the Plasma virtual keyboard referenced by kwinrc above; qtsensors lets Plasma
+  # read the accelerometer for tablet auto-rotation.
+  environment.systemPackages = with pkgs; [
+    git vim wget curl htop firefox brave
+    maliit-keyboard kdePackages.qtsensors
+  ];
 
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
   system.stateVersion = "26.05";

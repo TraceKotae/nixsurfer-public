@@ -1,6 +1,6 @@
 """nixsurfer-update — login-triggered, consented system update (the user-facing half).
 
-Runs as the user at every GNOME login, and manually from any terminal. It owns the UX:
+Runs as the user at every Plasma login, and manually from any terminal. It owns the UX:
 a boot-settle countdown (kills the startup race), a network gate, the consent prompt,
 and surfacing the build via nix-output-monitor. Every PRIVILEGED step — the git pull with
 the read-only deploy key, the build/activate/rollback, the fleet-logs ledger — runs in the
