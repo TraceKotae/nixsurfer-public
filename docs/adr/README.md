@@ -32,3 +32,4 @@ never rewrite).
 | [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |
 | [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
 | [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted |
+| [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed |

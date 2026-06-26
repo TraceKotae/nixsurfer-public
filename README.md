@@ -49,6 +49,10 @@ next login. Privilege is one passwordless wrapper (`sudo nixsurfer-update check|
 on-device config key is **read-only** (a stolen laptop can't alter anyone's config — the
 guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 
+**Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
+`flake.lock`, opens a PR that **auto-merges once `flake check` is green** (ADR-0015), and the next login
+offers it like any other commit. The login terminal shows a freshness line — `packages N days old …`.
+
 Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
 boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —
 ADR-0012).

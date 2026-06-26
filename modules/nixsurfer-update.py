@@ -11,6 +11,8 @@ the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot
 """
 from __future__ import annotations
 
+import datetime
+import re
 import socket
 import subprocess
 import sys
@@ -30,8 +32,37 @@ from rich.text import Text
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
+RENOVATE_WEEKDAY = 0  # Mon — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
 
 console = Console()
+
+
+# ── freshness (Option B / ADR-0015) ─────────────────────────────────────────────
+def _nixpkgs_date() -> datetime.date | None:
+    """The running system's nixpkgs date, parsed from /etc/os-release's VERSION_ID
+    (…release.YYYYMMDD.shortrev) — i.e. the package set the system is currently built from."""
+    try:
+        for line in open("/etc/os-release"):
+            if line.startswith("VERSION_ID="):
+                m = re.search(r"(\d{8})", line.split("=", 1)[1])
+                if m:
+                    return datetime.datetime.strptime(m.group(1), "%Y%m%d").date()
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def freshness_line() -> str | None:
+    """A dim one-liner: package age + the weekly auto-refresh cadence. None if undeterminable.
+    'days old' advances until a Renovate bump lands and the system rebuilds, then resets — so it
+    reads as 'days since the last package update'. The gap this closes: ADR-0015."""
+    d = _nixpkgs_date()
+    if d is None:
+        return None
+    today = datetime.date.today()
+    age = (today - d).days
+    nxt = (RENOVATE_WEEKDAY - today.weekday()) % 7 or 7  # days to the next auto-bump (next week if today is it)
+    return f"[dim]packages {age}d old (nixpkgs {d.isoformat()}) · auto-refresh weekly · next in {nxt}d[/]"
 
 
 # ── primitives ────────────────────────────────────────────────────────────────
@@ -169,6 +200,9 @@ def check():
 # ── main ──────────────────────────────────────────────────────────────────────
 def main() -> None:
     console.print(box(Text.from_markup("[bold]nixsurfer[/] · system update"), "·", "magenta"))
+    fl = freshness_line()
+    if fl:
+        console.print("  " + fl)
 
     settle(SETTLE_SECS)
     if not wait_online(NET_TIMEOUT):

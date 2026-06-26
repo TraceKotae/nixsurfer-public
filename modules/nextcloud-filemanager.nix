@@ -49,24 +49,15 @@ let
     '';
   };
 
-  # The KIO::ThumbnailCreator plugin (kio-nextcloud-thumbnail/). Built with kdePackages.callPackage
-  # so it links the SAME KF6/Qt6 as the Plasma session (ABI match, or the plugin silently won't
-  # load). The wrapped thumbnailer's store path is baked into the C++ at build time. The built .so
-  # lands in $out/lib/qt-6/plugins/kf6/thumbcreator/, which Plasma's qt integration puts on
-  # QT_PLUGIN_PATH, so listing this package in systemPackages is enough for discovery.
-  ncKioThumbnail = pkgs.kdePackages.callPackage ({ stdenv, cmake, extra-cmake-modules, kio, qtbase }:
-    stdenv.mkDerivation {
-      pname = "nixsurfer-nc-kio-thumbnail";
-      version = "1";
-      src = ../kio-nextcloud-thumbnail;
-      nativeBuildInputs = [ cmake extra-cmake-modules ];
-      buildInputs = [ kio qtbase ];
-      dontWrapQtApps = true; # a plugin .so, no executable to wrap
-      postPatch = ''
-        substituteInPlace nixsurferncthumbnail.cpp \
-          --replace-fail '@THUMBNAILER@' '${thumbnailer}/bin/nixsurfer-nc-thumbnailer'
-      '';
-    }) { };
+  # The KIO::ThumbnailCreator plugin (kio-nextcloud-thumbnail/), built with kdePackages.callPackage so
+  # it links the SAME KF6/Qt6 as the Plasma session (ABI match, or the plugin silently won't load). The
+  # wrapped thumbnailer's store path is baked into the C++ at build time. The built .so lands in
+  # $out/lib/qt-6/plugins/kf6/thumbcreator/, which Plasma's qt integration puts on QT_PLUGIN_PATH, so
+  # listing it in systemPackages is enough for discovery. The same derivation is the flake's CI check
+  # (built there with a placeholder path to compile-test each nixpkgs bump — ADR-0015).
+  ncKioThumbnail = pkgs.kdePackages.callPackage ../kio-nextcloud-thumbnail/package.nix {
+    thumbnailerPath = "${thumbnailer}/bin/nixsurfer-nc-thumbnailer";
+  };
 
 in {
   options.nixsurfer.nextcloud.thumbnails.enable = lib.mkOption {

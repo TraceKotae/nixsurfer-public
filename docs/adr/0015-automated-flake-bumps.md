@@ -1,0 +1,61 @@
+# 15. Automated flake bumps via Renovate (autonomous, PR-gated)
+
+- Status: Proposed
+- Date: 2026-06-26
+- Deciders: Daniel
+
+## Context
+
+The login update engine (ADR-0003) is a **consumer** of git changes: `check` compares pulled `HEAD` to
+the running `configurationRevision`, and `apply` builds the repo's **committed `flake.lock`**
+(modules/update-engine.nix). So nixpkgs/security/package updates only arrive as a `flake.lock` bump
+committed to the repo. There was **no producer**: `flake.lock` had a single commit (`620a523`, initial
+setup) pinning nixpkgs to whatever was current then, with nothing to ever bump it. ADR-0005 *assumed* a
+"weekly userspace bump… most weeks touch only cached userspace" but never built the thing that makes it.
+Left alone the pin only goes stale — silently, which is the failure mode that hid this until day 5.
+
+manamesh already solves the same problem with **Renovate** (a GitHub Action + `nix` manager) gated by a
+`nix flake check`; its gate additionally routes the build to an on-mesh msa2 runner or GitHub. We adopt
+that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
+
+## Decision
+
+- **Producer — self-hosted Renovate** (`.github/workflows/renovate.yml`, `renovate.json`): weekly
+  (Mondays 04:17 UTC), the `nix` manager + `lockFileMaintenance` bump `flake.lock` and open a PR. It runs
+  under a **GitHub App token** (reusing manamesh's Renovate App), not `GITHUB_TOKEN` — whose PRs don't
+  trigger CI, so the gate (and thus automerge) would never fire.
+- **Autonomous — automerge on green** (`automerge` + `platformAutomerge`): the PR merges the instant the
+  required check passes, no admin action; the PR + check are the visibility/record. **Major** nixpkgs/
+  nixos-hardware bumps (release migrations — stateVersion, kernel; ADR-0005) are held to PR-only.
+- **Gate — `nix flake check`** (`.github/workflows/flake-check.yml`, on PRs to `main`): evaluates the
+  nixosConfiguration (catches removed/renamed attrs — the common bump breakage) AND builds `checks.*`,
+  which we make the custom **KIO thumbnail plugin** (`kio-nextcloud-thumbnail/package.nix`, exposed in
+  `flake.nix`) so our one hand-written C++ artifact is compile-tested against each new KF6. No
+  full-toplevel build → no Surface-kernel compile on the runner.
+- **Visibility (Option B)** — `modules/nixsurfer-update.py` shows a dim freshness line at login:
+  `packages N days old (nixpkgs <date>) · auto-refresh weekly · next in M days`, computed from the
+  running version. Closes the silent-staleness failure mode.
+- **Layered safety**: the CI eval+plugin gate → the device's **atomic build + rollback** (ADR-0004) →
+  **login consent** (ADR-0003). The device stays strictly read-only (ADR-0006); the producer lives in GitHub.
+
+## Consequences
+
+- The pin actually stays current; userspace/security updates land within ~a week, autonomously, and the
+  user sees freshness at a glance. Most weeks are cached userspace (fast); the kernel stays an occasional,
+  consented, on-device compile (ADR-0005).
+- A bump that breaks the KIO plugin compile is caught before merge; a rare non-plugin build-only failure
+  would automerge then fail on-device (non-destructive — old generation runs — and needs a manual lock fix).
+- One-time GitHub setup (outside this repo): install the Renovate App + add `RENOVATE_APP_ID` /
+  `RENOVATE_APP_PRIVATE_KEY`; enable auto-merge; branch-protect `main` to require `flake check` with
+  **admin bypass** (so Daniel keeps direct-pushing config while Renovate PRs gate + automerge).
+
+## Alternatives considered
+
+- **Hand-rolled `nix flake update` action.** Works, but Renovate is the estate convention (ADR-0001/0002),
+  handles grouping / major-holds / a dependency dashboard, and also pins the workflow action SHAs.
+- **No automerge (manual merge, as manamesh).** Rejected: Daniel wants autonomous updates; the layered
+  safety (gate + atomic build + consent) makes a human merge unnecessary here. Revisit for meglaptop.
+- **On-device `nix flake update`.** Rejected: breaks read-only (ADR-0006) and the rev-check (the running
+  config would no longer map to a repo commit), and removes vetting.
+- **Full toplevel build in CI.** Rejected: the Surface-kernel compile + Plasma closure blow GitHub-runner
+  time/disk; the device builds locally anyway (ADR-0005) and is the natural build-gate.

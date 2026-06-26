@@ -1,0 +1,32 @@
+# The automerge gate (ADR-0015). Runs on every PR to main (so it fires on Renovate's flake.lock PRs —
+# which is why Renovate authors them with a GitHub App token, not GITHUB_TOKEN). `nix flake check`
+# EVALUATES nixosConfigurations.nixsurfer (catches removed/renamed attrs — the common bump breakage)
+# and BUILDS checks.* — which is the custom KIO plugin (flake.nix), compile-testing our one C++ artifact
+# against the new KF6. No full-toplevel build → no Surface-kernel compile on the runner; the device's
+# atomic build + rollback (ADR-0004) is the final gate. Make this a REQUIRED status check on main so
+# Renovate's platformAutomerge only merges when it's green.
+name: flake check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - run: nix flake check --print-build-logs

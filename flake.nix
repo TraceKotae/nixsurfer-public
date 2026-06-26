@@ -52,5 +52,10 @@
         })
       ];
     };
+
+    # CI gate (ADR-0015): compile-test the custom KIO plugin against each nixpkgs bump, so Renovate's
+    # automerge has a real build check (placeholder thumbnailer path — only the C++ compile matters).
+    checks.x86_64-linux.kio-nc-thumbnail =
+      nixpkgs.legacyPackages.x86_64-linux.kdePackages.callPackage ./kio-nextcloud-thumbnail/package.nix { };
   };
 }
