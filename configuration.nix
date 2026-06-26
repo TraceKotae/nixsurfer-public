@@ -46,7 +46,7 @@
   environment.plasma6.excludePackages = with pkgs.kdePackages; [
     elisa                       # music player — unused (cf. dropped gnome-music)
     khelpcenter                 # help center — unused (cf. dropped yelp)
-    plasma-browser-integration  # browser-extension bridge — unused (we use Firefox/Brave directly)
+    plasma-browser-integration  # browser-extension bridge — unused (we use Firefox/Brave/Chrome directly)
     oxygen                      # legacy theme — unused (Breeze is the default)
     kdeconnect-kde              # phone-pairing daemon — unused on the PoC
     plasma-vault                # encrypted vaults — unused
@@ -206,12 +206,17 @@
   nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
   nixpkgs.config.allowUnfree = true;
 
-  # --- Packages: CLI seeds + browsers (Firefox + Brave, per the trim choice) -
+  # --- Packages: CLI seeds, browsers, and the user's desktop apps -----------
   # maliit-keyboard = the Plasma virtual keyboard referenced by kwinrc above; qtsensors lets Plasma
-  # read the accelerometer for tablet auto-rotation.
+  # read the accelerometer for tablet auto-rotation. libreoffice-qt6-fresh is the Qt6 VCL build, so it
+  # picks up native KDE theming + file dialogs under Plasma (the GTK build wouldn't).
   environment.systemPackages = with pkgs; [
-    git vim wget curl htop firefox brave
-    maliit-keyboard kdePackages.qtsensors
+    git vim wget curl htop                  # CLI seeds
+    firefox brave google-chrome             # browsers
+    thunderbird                             # email
+    spotify                                 # music
+    libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
+    maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
