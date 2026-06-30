@@ -232,8 +232,16 @@
   # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
   nixsurfer.updateEngine.enable = true;
 
-  # --- Nextcloud: on-demand mount + server-preview thumbnails (modules/nextcloud-*.nix) -----
-  nixsurfer.nextcloud.enable = true; # cache 15G / keep 5G disk free (fleet defaults)
+  # --- Nextcloud: on-demand mounts + server-preview thumbnails (modules/nextcloud-*.nix) -----
+  # One account (daniel) mounted on demand at ~/Nextcloud; the module generalises to N accounts
+  # (nixsurfer.nextcloud.accounts.<folder>.username = …). cache 15G / keep 5G disk free (fleet defaults).
+  nixsurfer.nextcloud = {
+    enable = true;
+    accounts.Nextcloud = {
+      username = "daniel";
+      passwordFile = "/etc/nixsurfer/nextcloud-app-pw"; # preserve the already-staged secret path
+    };
+  };
 
   # --- Printing & scanning: driverless, network-first (ADR-0017) ------------
   # CUPS + Avahi mDNS auto-discover IPP-Everywhere/AirPrint printers on whatever LAN the tablet is on

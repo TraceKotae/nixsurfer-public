@@ -1,12 +1,13 @@
 """nextcloud-progress — a native progress dialog for large on-demand Nextcloud downloads.
 
-GNOME (unlike Windows' placeholder hydration) has no hook to show progress when an app opens
+A Wayland desktop (unlike Windows' placeholder hydration) has no hook to show progress when an app opens
 an un-cached file on the rclone mount — the file manager just spins. This bridges that gap:
 it polls rclone's --rc `core/stats` and, for any transfer at/above a size threshold, drives a
 `zenity --progress` dialog (the familiar "Copying…" window), closing it when the file lands.
 It only appears on a genuine first fetch of a big file; a cached re-open transfers nothing.
 
-Runs as a user service in the graphical session (zenity needs the display). Stdlib only.
+One watcher runs per account (each rclone mount has its own --rc port); --title distinguishes the
+dialogs. Runs as a user service in the graphical session (zenity needs the display). Stdlib only.
 """
 from __future__ import annotations
 
@@ -89,6 +90,7 @@ def main() -> None:
     parser.add_argument("--rc-addr", default="127.0.0.1:5572")
     parser.add_argument("--threshold-mb", type=int, default=16)
     parser.add_argument("--interval", type=float, default=0.5)
+    parser.add_argument("--title", default="Nextcloud")
     args = parser.parse_args()
     threshold = args.threshold_mb * 1024 * 1024
 
@@ -120,7 +122,7 @@ def main() -> None:
             if dialog is None or current != item["name"]:
                 if dialog is not None:
                     dialog.close()
-                dialog = Dialog("Nextcloud")
+                dialog = Dialog(args.title)
                 current = item["name"]
             dialog.update(percent, f"Downloading {name}  ({human(done)} / {human(size)})")
         time.sleep(args.interval)

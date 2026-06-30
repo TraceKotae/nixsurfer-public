@@ -1,34 +1,36 @@
-# modules/nextcloud-filemanager.nix — Dolphin as the fleet file manager, with a custom KIO
-# thumbnail plugin so the on-demand Nextcloud mount gets real thumbnails from server previews
-# WITHOUT downloading files.
+# modules/nextcloud-filemanager.nix — Dolphin as the fleet file manager, with a custom KIO thumbnail
+# plugin so the on-demand Nextcloud mounts get real thumbnails from server previews WITHOUT downloading.
 #
-# Why a custom plugin (ADR-0014, supersedes ADR-0013's PCManFM-Qt stack): the Nextcloud account is
-# mounted on demand (rclone VFS, modules/nextcloud-mount.nix), so READING a file = downloading it.
-# Dolphin thumbnails via KIO plugins, and KIO's built-ins (imagethumbnail / jpegthumbnail /
-# ffmpegthumbs) all read the file. They can't be out-prioritised by registration (they claim
-# explicit MIME types; ties break on non-deterministic plugin load order on Nix). So we ship our own
-# KIO::ThumbnailCreator (kio-nextcloud-thumbnail/) for the image+video types AND disable the
-# file-reading built-ins *for Dolphin* via /etc/xdg/dolphinrc's [PreviewSettings] Plugins= list — a
-# plugin absent from that list never runs, so ours wins deterministically.
+# Why a custom plugin (ADR-0014, supersedes ADR-0013's PCManFM-Qt stack): the accounts are mounted on
+# demand (rclone VFS, modules/nextcloud-mount.nix), so READING a file = downloading it. Dolphin
+# thumbnails via KIO plugins, and KIO's built-ins (imagethumbnail / jpegthumbnail / ffmpegthumbs) all
+# read the file. They can't be out-prioritised by registration (they claim explicit MIME types; ties
+# break on non-deterministic plugin load order on Nix). So we ship our own KIO::ThumbnailCreator
+# (kio-nextcloud-thumbnail/) for the image+video types AND disable the file-reading built-ins *for
+# Dolphin* via /etc/xdg/dolphinrc's [PreviewSettings] Plugins= list — a plugin absent from that list
+# never runs, so ours wins deterministically.
 #
-# The plugin is a thin shim: it execs the SAME wrapped Python thumbnailer (`thumbnailer` below,
-# modules/nextcloud-thumbnailer.py) that drove libfm-qt before — that script resolves the Nextcloud
-# fileId and fetches the server preview on the mount (no read), and delegates to
-# gdk-pixbuf/ffmpegthumbnailer off the mount. So all the real logic is unchanged and DE-independent;
-# only the discovery/exec front-end moved from libfm-qt to KIO. (The mount: modules/nextcloud-mount.nix.)
+# The plugin is a thin shim: it execs the wrapped Python thumbnailer (`thumbnailer` below,
+# modules/nextcloud-thumbnailer.py) — that script resolves the Nextcloud fileId and fetches the server
+# preview on the mount (no read), and delegates to gdk-pixbuf/ffmpegthumbnailer off the mount. It is
+# multi-account: the wrapper bakes NC_ACCOUNTS_FILE (a JSON table of all mounts → server/user/pwfile) and
+# the script picks the right account by which mount a path is under. (The mounts: nextcloud-mount.nix.)
 { config, lib, pkgs, ... }:
 
 let
   cfg = config.nixsurfer.nextcloud;
   tcfg = cfg.thumbnails;
-
-  mount = "/home/${cfg.user}/${cfg.mountName}";
+  accounts = import ./nextcloud-accounts.nix { inherit lib cfg; };
 
   flakeIgnore = [ "E501" "E121" "E123" "E126" "E226" "E24" "E704" "W503" "W504" ];
 
-  # The thumbnailer (Pillow for downscale; server/auth/mount/delegate paths baked via the wrapper).
-  # Reused verbatim from the previous (PCManFM-Qt) design — it is the no-download engine; the KIO
-  # plugin below just execs it with the freedesktop `%i %o %s` argv.
+  # The account routing table the (single, shared) thumbnailer reads: a JSON file passed by store path —
+  # no shell/env escaping, and it exposes only mount/server/user/pwfile-PATH (passwords stay in their files).
+  ncAccountsJson = pkgs.writeText "nc-accounts.json" (builtins.toJSON
+    (map (a: { mount = a.mountPath; server = cfg.serverUrl; user = a.username; pwfile = a.passwordFile; }) accounts));
+
+  # The thumbnailer (Pillow for downscale; the account table + delegate paths baked via the wrapper). It
+  # is the no-download engine; the KIO plugin below just execs it with the freedesktop `%i %o %s` argv.
   thumbnailer = let
     py = pkgs.writers.writePython3Bin "nixsurfer-nc-thumbnailer" {
       inherit flakeIgnore;
@@ -40,17 +42,14 @@ let
     nativeBuildInputs = [ pkgs.makeWrapper ];
     postBuild = ''
       wrapProgram $out/bin/nixsurfer-nc-thumbnailer \
-        --set NC_MOUNT ${lib.escapeShellArg mount} \
-        --set NC_SERVER ${lib.escapeShellArg cfg.serverUrl} \
-        --set NC_USER ${lib.escapeShellArg cfg.username} \
-        --set NC_PASSWORD_FILE ${lib.escapeShellArg cfg.passwordFile} \
+        --set NC_ACCOUNTS_FILE ${ncAccountsJson} \
         --set NC_GDKPIXBUF ${pkgs.gdk-pixbuf}/bin/gdk-pixbuf-thumbnailer \
         --set NC_FFMPEGTHUMB ${pkgs.ffmpegthumbnailer}/bin/ffmpegthumbnailer
     '';
   };
 
-  # The KIO::ThumbnailCreator plugin (kio-nextcloud-thumbnail/), built with kdePackages.callPackage so
-  # it links the SAME KF6/Qt6 as the Plasma session (ABI match, or the plugin silently won't load). The
+  # The KIO::ThumbnailCreator plugin (kio-nextcloud-thumbnail/), built with kdePackages.callPackage so it
+  # links the SAME KF6/Qt6 as the Plasma session (ABI match, or the plugin silently won't load). The
   # wrapped thumbnailer's store path is baked into the C++ at build time. The built .so lands in
   # $out/lib/qt-6/plugins/kf6/thumbcreator/, which Plasma's qt integration puts on QT_PLUGIN_PATH, so
   # listing it in systemPackages is enough for discovery. The same derivation is the flake's CI check
@@ -64,11 +63,10 @@ in {
     type = lib.types.bool;
     default = true;
     description = ''
-      Show thumbnails for the on-demand Nextcloud mount in the file manager from server-rendered
-      previews, without downloading files (Dolphin + a custom KIO::ThumbnailCreator plugin that
-      reuses the server-preview thumbnailer; /etc/xdg/dolphinrc disables the file-reading built-ins).
-      Requires nixsurfer.nextcloud.enable. Picking up the plugin + the file-manager switch needs a
-      log out / log in.
+      Show thumbnails for the on-demand Nextcloud mounts in the file manager from server-rendered
+      previews, without downloading files (Dolphin + a custom KIO::ThumbnailCreator plugin that reuses
+      the server-preview thumbnailer; /etc/xdg/dolphinrc disables the file-reading built-ins). Requires
+      nixsurfer.nextcloud.enable. Picking up the plugin + the file-manager switch needs a log out / log in.
     '';
   };
 
@@ -82,25 +80,25 @@ in {
       pkgs.kdePackages.okular
     ];
 
-    # Deterministic thumbnail priority (the crux — see ADR-0014). KIO picks one plugin per MIME type
-    # from the ENABLED list only; a disabled plugin never runs. So we enable OUR plugin and OMIT
-    # every file-READING built-in (imagethumbnail/jpegthumbnail/ffmpegthumbs, and the document/ebook/
-    # audio/svg readers). Result: on the mount, only images + videos get thumbnails — from server
-    # previews, never a download — exactly matching the old PCManFM-Qt behaviour. directorythumbnail
-    # stays: it builds folder previews by asking KIO to thumbnail contained entries, which routes
-    # images/videos back through our (no-download) plugin.
+    # Deterministic thumbnail priority (the crux — see ADR-0014). KIO picks one plugin per MIME type from
+    # the ENABLED list only; a disabled plugin never runs. So we enable OUR plugin and OMIT every
+    # file-READING built-in (imagethumbnail/jpegthumbnail/ffmpegthumbs, and the document/ebook/audio/svg
+    # readers). Result: on the mounts, only images + videos get thumbnails — from server previews, never a
+    # download. directorythumbnail stays: it builds folder previews by asking KIO to thumbnail contained
+    # entries, which routes images/videos back through our (no-download) plugin.
     #
-    # Trade-off: the enabled list is GLOBAL (KIO has no per-path control), so local OFF-mount
-    # documents/ebooks/audio show generic icons too. Acceptable on a Nextcloud thin-client tablet,
-    # and it keeps the no-download guarantee airtight. To restore local doc thumbnails, add those
-    # plugins here — but then those types would ALSO download when browsed on the mount.
+    # AIRTIGHT — do NOT add the doc/archive/audio thumbnailers here. The enabled list is GLOBAL (KIO has
+    # no per-path control) and Nextcloud only previews images/videos, so enabling e.g. the PDF or comicbook
+    # readers would DOWNLOAD those types when browsed on a mount — comicbookthumbnail claims every archive
+    # format (zip/rar/7z/tar/gz) and will pull whole archives. Local off-mount docs show generic icons;
+    # that's the price of the no-download guarantee (the leak was caught + this lesson learned on nixmain).
     environment.etc."xdg/dolphinrc".text = ''
       [PreviewSettings]
       Plugins=nixsurferncthumbnail,directorythumbnail
     '';
 
-    # Open folders in Dolphin and PDFs in Okular (was Brave under GNOME — Okular is native and better
-    # on touch). The update engine's terminal is kitty, not a file manager, so nothing depends on a
+    # Open folders in Dolphin and PDFs in Okular (was Brave under GNOME — Okular is native and better on
+    # touch). The update engine's terminal is kitty, not a file manager, so nothing depends on a
     # particular FM here.
     xdg.mime.defaultApplications = {
       "inode/directory" = "org.kde.dolphin.desktop";
