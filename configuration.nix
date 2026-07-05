@@ -315,6 +315,7 @@
     thunderbird                             # email
     spotify                                 # music
     libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
+    hunspell hunspellDicts.de_DE hunspellDicts.en_US # spellcheck: LibreOffice scans NIX_PROFILES share/hunspell; KDE/sonnet finds them via XDG dirs
     rustdesk-flutter                        # ad-hoc remote support — Flutter build (Wayland capture); attended + manual (ADR-0016)
     kdePackages.skanpage kdePackages.print-manager # scanning GUI (Kirigami → PDF via SANE) + KDE Printers KCM / print-queue applet (ADR-0017)
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)

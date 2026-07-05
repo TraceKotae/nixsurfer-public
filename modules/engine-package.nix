@@ -184,6 +184,12 @@
             nom --json < "$buildjson" > "$buildlog" 2>&1 || cp "$buildjson" "$buildlog"  # plain log for the ledger
 
             if [ "$brc" != 0 ]; then
+              # An interrupt (Ctrl-C / killed session) is not a broken commit — record it
+              # honestly so the fleet ledger separates "someone stopped it" from "won't build".
+              if [ "$brc" = 130 ] || grep -q "interrupted by the user" "$buildjson" 2>/dev/null; then
+                log "BUILD INTERRUPTED — nothing changed."
+                write_ledger interrupted "$old_gen->$old_gen" "$buildlog"; exit 1
+              fi
               log "BUILD FAILED — nothing changed."
               write_ledger build-failed "$old_gen->$old_gen" "$buildlog"; exit 1
             fi
