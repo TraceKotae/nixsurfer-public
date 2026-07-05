@@ -2,11 +2,13 @@
 
 Runs as the user at every Plasma login, and manually from any terminal. It owns the UX:
 a boot-settle countdown (kills the startup race), a network gate, the consent prompt,
-and a live build view — a packages done/total progress bar plus download/compile stats,
-parsed from the nix internal-json feed the wrapper streams on stdout. Every PRIVILEGED
-step — the git pull with the read-only deploy key, the sleep-inhibited build/activate/
+the post-consent engine self-bump (a changed engine is built first and this process
+execs into the new UI with --resume-apply, ADR-0018), and a live build view — a packages
+done/total progress bar plus download/compile stats, parsed from the nix internal-json
+feed the wrapper streams on stdout. Every PRIVILEGED step — the git pull with the
+read-only deploy key, the engine staging/hand-over, the sleep-inhibited build/activate/
 rollback, the fleet-logs ledger — runs in the root wrapper `nixsurfer-update-priv`,
-invoked passwordlessly via sudo. (ADR-0003/0004.)
+invoked passwordlessly via sudo. (ADR-0003/0004/0018.)
 
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import queue
 import re
 import socket
@@ -35,6 +38,7 @@ from rich.table import Table
 from rich.text import Text
 
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
+RESUME_APPLY = "--resume-apply" in sys.argv[1:]  # set when a bumped engine exec'd us mid-run (ADR-0018)
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 RENOVATE_WEEKDAY = 4  # Fri — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
@@ -201,6 +205,35 @@ def check():
     for ln in (err.strip().splitlines()[-3:] if err.strip() else []):
         console.print(f"  [dim]{ln}[/]")
     return "error", "", ""
+
+
+def engine_bump() -> None:
+    """Self-update, stage 1 (UI half; ADR-0018). Ask root to `prepare`: when the engine
+    files changed in the pulled commit, it builds JUST the engine and stages it; we then
+    exec into the staged UI with --resume-apply so THIS run continues under the new code
+    (the root half swaps itself at apply step-0). Every failure path falls through to the
+    current engine — the full system build renders the real verdict either way."""
+    spin = Spinner("dots", style="cyan")
+    with Live(row_panel(spin, "preparing the update engine… (a changed engine builds first — a few minutes)",
+                        "nixsurfer", "cyan"),
+              console=console, refresh_per_second=12.5, transient=True):
+        rc, out, _ = priv("prepare")
+    if rc != 0:
+        console.print("  [dim]engine prepare failed — continuing with the current engine[/]")
+        return
+    line = next((ln for ln in out.splitlines() if ln.startswith("ENGINE ")), "")
+    if not line:
+        return  # ENGINE-UNCHANGED → the running engine is already current
+    exe = line.split(None, 1)[1].strip() + "/bin/nixsurfer-update"
+    if not os.access(exe, os.X_OK):
+        console.print("  [dim]staged engine looks incomplete — continuing with the current engine[/]")
+        return
+    console.print(box("the update engine itself changed — relaunching into the new version…",
+                      "nixsurfer", "cyan"))
+    try:
+        os.execv(exe, [exe, "--resume-apply"])
+    except OSError as exc:
+        console.print(Text(f"  engine relaunch failed ({exc}) — continuing with the current engine", style="dim"))
 
 
 # ── build progress (apply) ───────────────────────────────────────────────────
@@ -417,9 +450,41 @@ def apply_update() -> int:
     return rc
 
 
+def run_apply() -> None:
+    """Post-consent installation + result handling — shared by the normal flow and by
+    --resume-apply relaunches from a bumped engine (ADR-0018)."""
+    console.print("  [dim]sleep stays blocked while the update runs — keep it plugged in, feel free to walk away[/]")
+    console.rule("[bold]building & activating[/]")
+    rc = apply_update()  # live progress panel fed by the wrapper's internal-json stream
+    console.rule()
+
+    if rc == 0:
+        console.print(box("[green]✓ done — system updated[/]", "nixsurfer", "green"))
+        bye(0)
+    if rc == 2:
+        console.print(box("[bold]a new kernel was staged[/] — a reboot is needed to load it", "nixsurfer", "cyan"))
+        if confirm("  Reboot now?", default=True):
+            priv("reboot", capture=False)
+        else:
+            console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
+            bye(0)
+    else:
+        console.print(box("[red]✗ update did not complete[/] — the previous generation is still active "
+                          "(details above and in the fleet log)", "nixsurfer", "red"))
+        bye(1, secs=20)
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 def main() -> None:
     console.print(box(Text.from_markup("[bold]nixsurfer[/] · system update"), "·", "magenta"))
+
+    if RESUME_APPLY:
+        # We are the freshly staged engine, exec'd mid-run by our predecessor (ADR-0018):
+        # settle/network/check/consent already happened — continue straight with the install.
+        console.print(box("[bold]update engine refreshed[/] — continuing the installation", "nixsurfer", "cyan"))
+        run_apply()
+        return
+
     fl = freshness_line()
     if fl:
         console.print("  " + fl)
@@ -448,25 +513,8 @@ def main() -> None:
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
         bye(0)
 
-    console.print("  [dim]sleep stays blocked while the update runs — keep it plugged in, feel free to walk away[/]")
-    console.rule("[bold]building & activating[/]")
-    rc = apply_update()  # live progress panel fed by the wrapper's internal-json stream
-    console.rule()
-
-    if rc == 0:
-        console.print(box("[green]✓ done — system updated[/]", "nixsurfer", "green"))
-        bye(0)
-    if rc == 2:
-        console.print(box("[bold]a new kernel was staged[/] — a reboot is needed to load it", "nixsurfer", "cyan"))
-        if confirm("  Reboot now?", default=True):
-            priv("reboot", capture=False)
-        else:
-            console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
-            bye(0)
-    else:
-        console.print(box("[red]✗ update did not complete[/] — the previous generation is still active "
-                          "(details above and in the fleet log)", "nixsurfer", "red"))
-        bye(1, secs=20)
+    engine_bump()  # may exec into a newer engine, which resumes right above (ADR-0018)
+    run_apply()
 
 
 if __name__ == "__main__":

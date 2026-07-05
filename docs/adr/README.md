@@ -34,3 +34,4 @@ never rewrite).
 | [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted |
 | [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed |
 | [0017](0017-printing-and-scanning.md) | Printing & scanning: driverless, network-first | Accepted |
+| [0018](0018-engine-self-bump.md) | Engine self-bump: update the updater before the system build | Proposed |

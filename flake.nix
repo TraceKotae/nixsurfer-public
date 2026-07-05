@@ -13,7 +13,9 @@
     disko.inputs.nixpkgs.follows = "nixpkgs";
   };
 
-  outputs = { self, nixpkgs, nixos-hardware, disko, ... }: {
+  outputs = { self, nixpkgs, nixos-hardware, disko, ... }: let
+    enginePkgs = import ./modules/engine-package.nix;
+  in {
     nixosConfigurations.nixsurfer = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
       specialArgs = { inherit self; }; # thread `self` so the engine can stamp the git rev
@@ -53,9 +55,23 @@
       ];
     };
 
+    # Engine standalone (ADR-0018): `nix build .#engine` builds ONLY the update scripts — the
+    # priv `prepare` verb runs exactly this from the pulled commit, so a changed engine can
+    # relaunch itself before the big system build. Built with enginePkgs.defaults BY DESIGN
+    # (module option overrides only reach the engine at the following switch); with matching
+    # settings + nixpkgs this yields the same store paths as the module's own scripts.
+    packages.x86_64-linux.engine = (enginePkgs.mkEngine {
+      pkgs = nixpkgs.legacyPackages.x86_64-linux;
+      settings = enginePkgs.defaults;
+    }).engine;
+
     # CI gate (ADR-0015): compile-test the custom KIO plugin against each nixpkgs bump, so Renovate's
     # automerge has a real build check (placeholder thumbnailer path — only the C++ compile matters).
     checks.x86_64-linux.kio-nc-thumbnail =
       nixpkgs.legacyPackages.x86_64-linux.kdePackages.callPackage ./kio-nextcloud-thumbnail/package.nix { };
+
+    # CI also BUILDS the engine (shellcheck + flake8 run at build time, ADR-0018) — a Renovate
+    # bump that breaks the scripts' toolchain fails the PR gate instead of the device.
+    checks.x86_64-linux.engine = self.packages.x86_64-linux.engine;
   };
 }
