@@ -314,8 +314,17 @@
     firefox brave google-chrome             # browsers
     thunderbird                             # email
     spotify                                 # music
-    libreoffice-qt6-fresh                   # office suite (Qt6 → native KDE integration)
-    hunspell hunspellDicts.de_DE hunspellDicts.en_US # spellcheck: LibreOffice scans NIX_PROFILES share/hunspell; KDE/sonnet finds them via XDG dirs
+    # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
+    # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
+    # which the stock wrapper scans for share/hunspell — is absent from the session env
+    # (verified live on-device 2026-07-05: dicts linked, wrapper loop found nothing).
+    (libreoffice-qt6-fresh.override {
+      extraMakeWrapperArgs = [
+        "--prefix" "DICPATH" ":"
+        "${hunspellDicts.de_DE}/share/hunspell:${hunspellDicts.en_US}/share/hunspell"
+      ];
+    })
+    hunspell hunspellDicts.de_DE hunspellDicts.en_US # also linked at share/hunspell for KDE/sonnet + CLI
     rustdesk-flutter                        # ad-hoc remote support — Flutter build (Wayland capture); attended + manual (ADR-0016)
     kdePackages.skanpage kdePackages.print-manager # scanning GUI (Kirigami → PDF via SANE) + KDE Printers KCM / print-queue applet (ADR-0017)
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
