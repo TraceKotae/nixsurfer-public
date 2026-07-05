@@ -2,9 +2,11 @@
 
 Runs as the user at every Plasma login, and manually from any terminal. It owns the UX:
 a boot-settle countdown (kills the startup race), a network gate, the consent prompt,
-and surfacing the build via nix-output-monitor. Every PRIVILEGED step — the git pull with
-the read-only deploy key, the build/activate/rollback, the fleet-logs ledger — runs in the
-root wrapper `nixsurfer-update-priv`, invoked passwordlessly via sudo. (ADR-0003/0004.)
+and a live build view — a packages done/total progress bar plus download/compile stats,
+parsed from the nix internal-json feed the wrapper streams on stdout. Every PRIVILEGED
+step — the git pull with the read-only deploy key, the sleep-inhibited build/activate/
+rollback, the fleet-logs ledger — runs in the root wrapper `nixsurfer-update-priv`,
+invoked passwordlessly via sudo. (ADR-0003/0004.)
 
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
@@ -12,11 +14,14 @@ the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot
 from __future__ import annotations
 
 import datetime
+import json
+import queue
 import re
 import socket
 import subprocess
 import sys
 import termios
+import threading
 import time
 import tty
 
@@ -106,7 +111,7 @@ def bye(code: int = 0, secs: int = 5) -> None:
 
 
 def priv(*args: str, capture: bool = True):
-    """`sudo -n nixsurfer-update-priv <args>`. capture=False inherits the tty (for nom)."""
+    """`sudo -n nixsurfer-update-priv <args>`. capture=False inherits the tty (reboot)."""
     cmd = ["sudo", "-n", PRIV, *args]
     if not capture:
         return subprocess.run(cmd).returncode, "", ""
@@ -198,6 +203,220 @@ def check():
     return "error", "", ""
 
 
+# ── build progress (apply) ───────────────────────────────────────────────────
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")  # nix pre-renders colors into json msgs; strip for clean display
+
+
+def _pkg_name(drv: str) -> str:
+    """/nix/store/<hash>-name-1.2.drv → name-1.2 (best-effort, display only)."""
+    base = drv.rsplit("/", 1)[-1]
+    if len(base) > 33 and base[32] == "-":
+        base = base[33:]
+    return base[:-4] if base.endswith(".drv") else base
+
+
+def _dur(seconds: float) -> str:
+    s = int(seconds)
+    h, m = s // 3600, (s % 3600) // 60
+    if h:
+        return f"{h}h{m:02d}m"
+    if m:
+        return f"{m}m{s % 60:02d}s"
+    return f"{s}s"
+
+
+class BuildProgress:
+    """State machine over nix's internal-json log (`@nix {...}` lines) — the same feed nom
+    reads. The nix Worker publishes aggregate counters as `result` events: resProgress
+    [done, expected, running, failed] on its 'builds' (104) and 'copying paths' (103)
+    activities, and the expected download bytes via resSetExpected for file transfers (101).
+    Totals GROW while evaluation discovers work, so the bar can honestly step backwards."""
+
+    ACT_FILE_TRANSFER, ACT_COPY_PATHS, ACT_BUILDS, ACT_BUILD = 101, 103, 104, 105
+    RES_BUILD_LOG, RES_SET_PHASE, RES_PROGRESS, RES_SET_EXPECTED = 101, 104, 105, 106
+
+    def __init__(self):
+        self.kind = {}              # activity id → type (from its start event)
+        self.builds = (0, 0, 0, 0)  # done, expected, running, failed
+        self.fetches = (0, 0, 0, 0)
+        self.dl_expected = 0        # bytes, high-water mark
+        self.dl_live = {}           # transfer id → bytes so far
+        self.dl_closed = 0          # bytes of finished transfers
+        self.building = {}          # build id → [name, t0, phase]
+        self.last_log = ""          # most recent build-log line (the "compiling" feel)
+        self.errors = []            # error/warning messages, surfaced live and on failure
+        self.t0 = time.monotonic()
+
+    def dl_done(self) -> int:
+        return self.dl_closed + sum(self.dl_live.values())
+
+    def feed(self, line: str) -> bool:
+        """Digest one stdout line; True iff it was internal-json (i.e. not for display)."""
+        if not line.startswith("@nix "):
+            return False
+        try:
+            ev = json.loads(line[5:])
+        except ValueError:
+            return True  # torn line (interleaved writes) — drop it
+        act = ev.get("action")
+        if act == "start":
+            t = ev.get("type", 0)
+            self.kind[ev["id"]] = t
+            if t == self.ACT_BUILD:
+                fields = ev.get("fields") or [""]
+                self.building[ev["id"]] = [_pkg_name(str(fields[0])), time.monotonic(), ""]
+        elif act == "stop":
+            aid = ev.get("id")
+            t = self.kind.pop(aid, None)
+            self.building.pop(aid, None)
+            if t == self.ACT_FILE_TRANSFER:
+                self.dl_closed += self.dl_live.pop(aid, 0)
+        elif act == "result":
+            aid, rtype = ev.get("id"), ev.get("type")
+            fields = ev.get("fields") or []
+            atype = self.kind.get(aid)
+            if rtype == self.RES_PROGRESS:
+                if atype == self.ACT_BUILDS and len(fields) >= 4:
+                    self.builds = tuple(fields[:4])
+                elif atype == self.ACT_COPY_PATHS and len(fields) >= 4:
+                    self.fetches = tuple(fields[:4])
+                elif atype == self.ACT_FILE_TRANSFER and fields:
+                    self.dl_live[aid] = fields[0]
+            elif rtype == self.RES_SET_EXPECTED and len(fields) >= 2 and fields[0] == self.ACT_FILE_TRANSFER:
+                self.dl_expected = max(self.dl_expected, fields[1])
+            elif rtype == self.RES_SET_PHASE and fields and aid in self.building:
+                self.building[aid][2] = str(fields[0])
+            elif rtype == self.RES_BUILD_LOG and fields:
+                self.last_log = _ANSI.sub("", str(fields[0])).strip()[:200]
+        elif act == "msg" and ev.get("level", 9) <= 1 and ev.get("msg"):
+            if len(self.errors) < 50:
+                self.errors.append(_ANSI.sub("", str(ev["msg"])))
+        return True
+
+
+def build_panel(bp: BuildProgress, spin: Spinner, phase: str) -> Panel:
+    """The live 'installing update' box: bar + % + package counts, then detail rows."""
+    done, total = bp.builds[0] + bp.fetches[0], bp.builds[1] + bp.fetches[1]
+    elapsed = _dur(time.monotonic() - bp.t0)
+    g = Table.grid(padding=(0, 2))
+    g.add_column(width=26)
+    g.add_column(overflow="ellipsis", no_wrap=True)
+    if total:
+        pct = min(100, 100 * done // total)
+        g.add_row(ProgressBar(total=total, completed=min(done, total), width=26, complete_style="cyan"),
+                  Text(f"{pct:3d}%  ·  {done}/{total} packages  ·  {elapsed}", style="bold"))
+    else:
+        note = "fetching sources & evaluating…" if bp.dl_done() else "evaluating the new configuration…"
+        mib = f"  ·  {bp.dl_done() / 2**20:.0f} MiB" if bp.dl_done() else ""
+        g.add_row(spin, Text(f"{note}{mib}  ·  {elapsed}", style="dim"))
+    if bp.fetches[1]:
+        mib = ""
+        if bp.dl_expected:
+            mib = f"  ·  {min(bp.dl_done(), bp.dl_expected) / 2**20:.0f}/{bp.dl_expected / 2**20:.0f} MiB"
+        g.add_row(Text("⇣ downloads", style="cyan"), Text(f"{bp.fetches[0]}/{bp.fetches[1]}{mib}", style="dim"))
+    if bp.builds[1]:
+        now = time.monotonic()
+        cur = sorted(bp.building.values(), key=lambda b: b[1])[:2]
+        names = "  ·  ".join(f"{n} {ph + ' ' if ph else ''}{_dur(now - t)}" for n, t, ph in cur)
+        extra = f"  (+{len(bp.building) - 2} more)" if len(bp.building) > 2 else ""
+        g.add_row(Text("⚙ builds", style="cyan"),
+                  Text(f"{bp.builds[0]}/{bp.builds[1]}" + (f"  ·  {names}{extra}" if names else ""), style="dim"))
+    if bp.last_log:
+        g.add_row(Text("", style="dim"), Text(bp.last_log, style="dim"))
+    if phase:
+        g.add_row(Text("→", style="magenta"), Text(phase, style="italic dim"))
+    return box(g, "installing update", "cyan")
+
+
+def apply_update() -> int:
+    """Run the privileged apply, rendering its build feed as a live progress panel.
+
+    The wrapper's stdout carries nix internal-json plus plain activation lines; its stderr
+    carries the wrapper's own phase logs. The exit code passes through untouched (0 ok ·
+    2 reboot-pending · 1 fail). A reader thread + queue decouple parsing from rendering so
+    the elapsed timers keep ticking through silent stretches (long link steps, stalled
+    downloads). A display failure must never break the pipe (SIGPIPE would abort the
+    build), so rendering degrades to a plain drain on any exception."""
+    proc = subprocess.Popen(["sudo", "-n", PRIV, "apply"], text=True, errors="replace",
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    state = {"phase": ""}
+    lq = queue.Queue(maxsize=10000)  # bounded → pipe-style backpressure if the UI ever lags
+
+    def read_stdout():
+        for ln in proc.stdout:
+            lq.put(ln)
+        lq.put(None)  # EOF sentinel
+
+    def drain_stderr():
+        for raw in proc.stderr:
+            msg = _ANSI.sub("", raw).strip().removeprefix("[nixsurfer-update] ")
+            if msg:
+                state["phase"] = msg
+                if not console.is_terminal:
+                    console.print(Text(f"  {msg}", style="dim"))
+
+    readers = [threading.Thread(target=read_stdout, daemon=True),
+               threading.Thread(target=drain_stderr, daemon=True)]
+    for th in readers:
+        th.start()
+    bp = BuildProgress()
+    shown = 0
+
+    def pump(out) -> bool:
+        """Absorb whatever is queued (waiting ≤0.25s for the first line); True at EOF."""
+        nonlocal shown
+        eof = False
+        for i in range(2000):  # burst cap: floods (kernel logs) parse in bulk, render once
+            try:
+                ln = lq.get(timeout=0.25) if i == 0 else lq.get_nowait()
+            except queue.Empty:
+                break
+            if ln is None:
+                eof = True
+                break
+            if not bp.feed(ln):
+                txt = ln.rstrip()[:200]
+                if txt:
+                    out(Text(f"  {txt}", style="dim"))
+        while shown < len(bp.errors):
+            out(Text(bp.errors[shown], style="red"))
+            shown += 1
+        return eof
+
+    try:
+        if console.is_terminal:
+            spin = Spinner("dots", style="cyan")
+            with Live(build_panel(bp, spin, ""), console=console, refresh_per_second=8, transient=True) as live:
+                while not pump(live.console.print):
+                    live.update(build_panel(bp, spin, state["phase"]))
+        else:
+            last = 0.0
+            while not pump(console.print):
+                now = time.monotonic()
+                total = bp.builds[1] + bp.fetches[1]
+                if total and now - last > 20:
+                    console.print(Text(f"  {bp.builds[0] + bp.fetches[0]}/{total} packages · {_dur(now - bp.t0)}",
+                                       style="dim"))
+                    last = now
+    except Exception as exc:  # display-only guard: the build must outlive UI bugs
+        console.print(Text(f"progress display failed ({exc}) — the update itself continues", style="yellow"))
+        while True:  # keep the queue draining so the pipe never blocks the build
+            try:
+                if lq.get(timeout=1) is None:
+                    break
+            except queue.Empty:
+                if proc.poll() is not None:
+                    break
+    for msg in bp.errors[shown:]:
+        console.print(Text(msg, style="red"))
+    rc = proc.wait()
+    for th in readers:
+        th.join(timeout=3)
+    if rc not in (0, 2) and state["phase"]:
+        console.print(Text(f"  last status: {state['phase']}", style="dim"))
+    return rc
+
+
 # ── main ──────────────────────────────────────────────────────────────────────
 def main() -> None:
     console.print(box(Text.from_markup("[bold]nixsurfer[/] · system update"), "·", "magenta"))
@@ -229,8 +448,9 @@ def main() -> None:
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
         bye(0)
 
+    console.print("  [dim]sleep stays blocked while the update runs — keep it plugged in, feel free to walk away[/]")
     console.rule("[bold]building & activating[/]")
-    rc, _, _ = priv("apply", capture=False)  # inherits the tty → live nom build view + activation
+    rc = apply_update()  # live progress panel fed by the wrapper's internal-json stream
     console.rule()
 
     if rc == 0:

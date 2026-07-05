@@ -3,15 +3,18 @@
 # Two halves:
 #   • nixsurfer-update       — USER-facing Python/Rich orchestrator (modules/nixsurfer-update.py),
 #                              autostarted at every Plasma login and runnable by hand. Owns the UX:
-#                              a 10s boot-settle countdown, a network gate, the consent prompt, the
-#                              live nix-output-monitor build view, and a sleep-to-close (no blocking
-#                              `read`). Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
+#                              a 10s boot-settle countdown, a network gate, the consent prompt, a
+#                              live build view (progress bar + download/compile stats parsed from the
+#                              internal-json feed on the wrapper's stdout), and a sleep-to-close (no
+#                              blocking `read`). Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
 #   • nixsurfer-update-priv  — ROOT wrapper (sudo NOPASSWD) doing every privileged step: the git
-#                              pull with the read-only deploy key, build/activate/rollback, and the
-#                              fleet-logs ledger push. Signals the UI via EXIT CODES:
+#                              pull with the read-only deploy key, the sleep-inhibited
+#                              build/activate/rollback (a logind block lock keeps the tablet awake
+#                              for the whole apply), and the fleet-logs ledger push. Signals the UI
+#                              via EXIT CODES:
 #                              0 = up to date / switched ok · 2 = kernel staged, reboot pending · 1 = fail.
 #
-# CRUX (ADR-0004) — evaluate EXACTLY ONCE: `apply` builds the toplevel with `nom`, then activates
+# CRUX (ADR-0004) — evaluate EXACTLY ONCE: `apply` builds the toplevel, then activates
 # that built ./result directly via `nix-env --set` + `switch-to-configuration` (the same two ops
 # stock `nixos-rebuild switch` performs, verified against nixos-rebuild-ng 26.05), with no second eval.
 { config, lib, pkgs, ... }:
@@ -41,7 +44,7 @@ let
       SSH_CONFIG="ssh -i $KEY_CONFIG -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC"
       SSH_LOGS="ssh -i $KEY_LOGS -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC"
 
-      log() { echo "[nixsurfer-update] $*" >&2; }            # progress to STDERR; STDOUT = tokens only
+      log() { echo "[nixsurfer-update] $*" >&2; }  # human progress on STDERR; STDOUT = tokens (check) + the build's json feed (apply)
       gen_num() { readlink /nix/var/nix/profiles/system 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo '?'; }
 
       clone_if_missing() { # $1=dir $2=url $3=ssh-cmd [$4=branch]
@@ -104,6 +107,20 @@ let
           ;;
 
         apply)
+          # Keep the machine AWAKE for the whole build+activate: PowerDevil's idle suspend goes
+          # through logind, and a block-mode inhibitor makes logind refuse it (Plasma's battery
+          # widget shows the who/why). Probe first and re-exec exactly once under the lock — if
+          # logind can't grant it, updating uninhibited beats not updating at all.
+          if [ -z "''${NIXSURFER_INHIBITED:-}" ]; then
+            if systemd-inhibit --what=sleep --who="nixsurfer update" --why="probe" --mode=block true 2>/dev/null; then
+              export NIXSURFER_INHIBITED=1
+              log "sleep is blocked while the update runs"
+              exec systemd-inhibit --what=sleep:idle:handle-lid-switch --who="nixsurfer update" \
+                --why="System update in progress" --mode=block "$0" apply
+            fi
+            log "sleep inhibition unavailable — continuing without it"
+          fi
+
           # Build first (atomic) — eval+build happen HERE, post-consent. ./result lands in $WORK (NOT
           # $REPO: keeps the flake tree clean and avoids activating from CWD==toplevel, Nix #13367).
           cd "$WORK" || { log "cannot cd to $WORK"; exit 1; }
@@ -111,18 +128,16 @@ let
           ATTR="$REPO#nixosConfigurations.$HOST.config.system.build.toplevel"
           buildjson=$(mktemp /tmp/nixsurfer-build.XXXXXX.json)
           buildlog=$(mktemp /tmp/nixsurfer-build.XXXXXX.log)
-          rm -f "$WORK/result" "$WORK/.buildrc"
+          rm -f "$WORK/result"
 
           log "building the new configuration…"
-          # Background the build (internal-json -> file); render it live with nom from the growing
-          # file. The build's success is its OWN exit code ($brc) — nom is purely cosmetic, so a
-          # missing/failing nom never affects the result.
-          ( nix build "$ATTR" --out-link "$WORK/result" --log-format internal-json -v 2>"$buildjson"
-            echo "$?" > "$WORK/.buildrc" ) &
-          bpid=$!
-          tail -n +1 -f --pid="$bpid" "$buildjson" 2>/dev/null | nom --json 2>/dev/null || true
-          wait "$bpid" 2>/dev/null || true
-          brc=$(cat "$WORK/.buildrc" 2>/dev/null || echo 1)
+          # Stream the build's internal-json feed to STDOUT — the orchestrator renders it as the
+          # live progress bar (packages done/total, download + compile stats) — while tee keeps a
+          # copy for the ledger. The build's success is its OWN exit code ($brc); the display side
+          # can never affect the result.
+          brc=0
+          nix build "$ATTR" --out-link "$WORK/result" --log-format internal-json -v 2>&1 \
+            | tee "$buildjson" || brc=$?
           nom --json < "$buildjson" > "$buildlog" 2>&1 || cp "$buildjson" "$buildlog"  # plain log for the ledger
 
           if [ "$brc" != 0 ]; then
