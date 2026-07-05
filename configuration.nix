@@ -37,6 +37,10 @@
   # --- Localization (from the Arch system) ----------------------------------
   time.timeZone = "Europe/Berlin";
   i18n.defaultLocale = "en_US.UTF-8";
+  # Generate de_DE too: LibreOffice runs with LC_CTYPE=de_DE.UTF-8 (see the wrapper below) so
+  # new documents default to German — without a generated locale, setlocale silently falls
+  # back to C and the doc-language default stays English.
+  i18n.supportedLocales = [ "C.UTF-8/UTF-8" "en_US.UTF-8/UTF-8" "de_DE.UTF-8/UTF-8" ];
   console.keyMap = "de";
   services.xserver.xkb = {
     layout = "de";
@@ -318,10 +322,15 @@
     # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
     # which the stock wrapper scans for share/hunspell — is absent from the session env
     # (verified live on-device 2026-07-05: dicts linked, wrapper loop found nothing).
+    # LC_CTYPE steers only the PROCESS locale LibreOffice derives the default document
+    # language (and its internal number/date formats) from — new docs come up German with
+    # spellcheck armed, while the UI stays English (LC_MESSAGES/LANG remain en_US). A user
+    # who ever sets Tools → Options → Languages explicitly overrides this via their profile.
     (libreoffice-qt6-fresh.override {
       extraMakeWrapperArgs = [
         "--prefix" "DICPATH" ":"
         "${hunspellDicts.de_DE}/share/hunspell:${hunspellDicts.en_US}/share/hunspell"
+        "--set" "LC_CTYPE" "de_DE.UTF-8"
       ];
     })
     hunspell hunspellDicts.de_DE hunspellDicts.en_US # also linked at share/hunspell for KDE/sonnet + CLI
