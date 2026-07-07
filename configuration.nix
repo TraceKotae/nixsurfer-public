@@ -314,7 +314,7 @@
   # read the accelerometer for tablet auto-rotation. libreoffice-qt6-fresh is the Qt6 VCL build, so it
   # picks up native KDE theming + file dialogs under Plasma (the GTK build wouldn't).
   environment.systemPackages = with pkgs; [
-    git vim wget curl htop                  # CLI seeds
+    git glab vim wget curl htop             # CLI seeds (glab = GitLab CLI)
     firefox brave google-chrome             # browsers
     thunderbird                             # email
     spotify                                 # music
