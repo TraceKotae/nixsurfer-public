@@ -4,7 +4,8 @@
 Arch box "archsurfer"). It is the **proof-of-concept** for a fleet of laptops "for
 unexperienced users on weak hardware, maintained by experienced admins via GitOps —
 admins keep full control; maintenance is as simple as possible (beauty through
-simplicity)." `meglaptop` (mum's machine) will follow once nixsurfer is proven.
+simplicity)." `meglaptop` (mum's machine) followed on 2026-07-11 and is live — the
+pattern held. nixsurfer is no longer its template; the repos diverge freely.
 
 These ADRs use the same **format** as [manamesh](https://github.com/TraceKotae/manamesh)
 — but manamesh is a *conventions reference, not a template*: it runs always-on servers,

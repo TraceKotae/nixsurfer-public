@@ -7,7 +7,9 @@ small **login-triggered, consented GitOps engine**.
 
 It is the proof-of-concept for a fleet of "laptops for unexperienced users on weak hardware,
 maintained by an admin via GitOps — admins keep full control, maintenance is as simple as
-possible." Mum's `meglaptop` will follow once nixsurfer is proven. The **decisions live in
+possible." Proven: mum's [`meglaptop`](https://github.com/TraceKotae/meglaptop) was seeded
+from this pattern and is live since 2026-07-11 — nixsurfer no longer doubles as its
+template, and the two repos may diverge (standalone per ADR-0002). The **decisions live in
 [`docs/adr/`](docs/adr/)** (start at the [index](docs/adr/README.md)); this README is the
 operational summary.
 
