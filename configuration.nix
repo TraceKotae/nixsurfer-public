@@ -267,6 +267,45 @@
     };
   };
 
+  # Recover DNS after resume (exit-node fragility, seen 2026-07-14). On wake NetBird's exit tunnel can
+  # come back stale, and because DNS rides that tunnel with NO local fallback (systemd-resolved=false in
+  # the DNS block above), resolution stays dead until the mesh is bounced. This oneshot runs AFTER resume
+  # (ordered `After=suspend.target`, which only completes post-wake since systemd-suspend.service blocks
+  # during sleep), lets Wi-Fi settle, probes live DNS, and ONLY if it's still broken restarts netbird-mesh
+  # (the proven manual fix `netbird-mesh down && up`) + flushes the resolver cache. Conditional so healthy
+  # wakes don't churn the mesh; an async service (not a system-sleep hook) so the retry wait never blocks
+  # the resume itself.
+  systemd.services.nixsurfer-dns-resume = {
+    description = "Recover DNS after resume if the NetBird exit tunnel came back stale";
+    after = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
+    wantedBy = [ "suspend.target" "hibernate.target" "hybrid-sleep.target" "suspend-then-hibernate.target" ];
+    path = with pkgs; [ systemd coreutils ];
+    serviceConfig = {
+      Type = "oneshot";
+      ExecStart = pkgs.writeShellScript "nixsurfer-dns-resume" ''
+        set -u
+        # Give NetworkManager a moment to bring Wi-Fi back, then probe live (uncached) DNS a few times.
+        sleep 5
+        for _ in $(seq 1 5); do
+          if resolvectl query --cache=no nixos.org >/dev/null 2>&1; then
+            echo "resume: DNS OK — no action."
+            exit 0
+          fi
+          sleep 3
+        done
+        echo "resume: DNS still down ~20s after wake — restarting netbird-mesh + flushing caches."
+        systemctl restart netbird-mesh.service
+        sleep 5
+        resolvectl flush-caches || true
+        if resolvectl query --cache=no nixos.org >/dev/null 2>&1; then
+          echo "resume: DNS recovered after netbird-mesh restart."
+        else
+          echo "resume: DNS STILL down after netbird-mesh restart — may need manual attention."
+        fi
+      '';
+    };
+  };
+
   # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
   nixsurfer.updateEngine.enable = true;
 
