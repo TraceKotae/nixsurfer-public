@@ -20,14 +20,38 @@
   # below) is already this host's mDNS responder; running two collides on <host>.local during wifi
   # bring-up and can wedge the resolver, silently killing ALL DNS — including NetBird mesh DNS (the
   # symptom that bit us here, and nixmain/zaneyos before us after enabling printing/avahi). So: avahi
-  # owns mDNS, resolved owns unicast (fixed upstreams + NetBird split-DNS), and NM doesn't shove
+  # owns mDNS, resolved owns unicast (Mullvad DoT upstream + NetBird split-DNS), and NM doesn't shove
   # DHCP-provided DNS into resolved.
+  #
+  # Upstream is Mullvad's no-log resolver over DNS-over-TLS. The plain-Do53 194.242.2.x endpoint
+  # answers ONLY inside a Mullvad tunnel; the DoT endpoint (:853, SNI dns.mullvad.net) is publicly
+  # reachable, so it works both ON and OFF the exit node with no exit-pod dependency — and unlike the
+  # mesh-pushed Do53 resolver (removed estate-side in manamesh #495 / ADR-0037) it never leaves the
+  # tablet stuck reaching a resolver it can't. DNSOverTLS = "opportunistic" NOT "true" on purpose:
+  # NetBird owns per-link DNS on wt0 for manamesh.org, and strict DoT would try to force TLS on that
+  # link too and break mesh-name resolution — opportunistic falls back to Do53 there. Tighten to
+  # "true" only after confirming (resolvectl status) mesh names still resolve. Caveat for hostile
+  # Wi-Fi: a captive portal that blocks :853 can't be escaped via Do53 (Mullvad's :53 is tunnel-only),
+  # so portal logins may need the exit toggled or a temporary resolver; systemd's built-in fallback is
+  # left enabled as the escape hatch (set settings.Resolve.FallbackDNS = "" for strict no-log if you
+  # accept that fragility).
   services.resolved = {
     enable = true;
-    settings.Resolve.MulticastDNS = false;
+    settings.Resolve = {
+      DNSOverTLS = "opportunistic";
+      MulticastDNS = false;
+    };
   };
   networking.networkmanager.dns = lib.mkForce "none";
-  networking.nameservers = [ "1.1.1.1" "9.9.9.9" ];
+  # `dns = "none"` alone is NOT enough: NM still registers each link's DHCP DNS with resolved over
+  # D-Bus, and resolved prefers a DefaultRoute link (e.g. the Wi-Fi router 192.168.8.1) over the
+  # global servers — so the global DoT below would be BYPASSED and lookups would leak to the LAN
+  # resolver in cleartext (verified on-device 2026-07-14: github.com resolved via 192.168.8.1, not
+  # the global servers). systemd-resolved = false stops that hand-off, so resolved answers everything
+  # via the global Mullvad DoT (+ wt0 for manamesh.org). Captive-portal DHCP DNS is then ignored too;
+  # systemd's built-in fallback (kept enabled) is the escape hatch.
+  networking.networkmanager.settings.main.systemd-resolved = false;
+  networking.nameservers = [ "194.242.2.2#dns.mullvad.net" "194.242.2.3#dns.mullvad.net" ];
 
   # WARNING: Wi-Fi is the ONLY link (no Ethernet port). Credentials are deliberately NOT
   # committed. Inject them at install time so the tablet is reachable on first boot — see
