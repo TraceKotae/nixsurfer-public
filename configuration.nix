@@ -221,6 +221,16 @@
   # reconnects from /var/lib/netbird-mesh afterwards. The update engine is mesh-INDEPENDENT
   # (git pull rides plain HTTPS), so a mesh outage never blocks updates.
   services.netbird.ui.enable = false;
+  # Exit-node CLIENT (2026-07): flip the firewall's reverse-path filter to "loose". With an exit node
+  # enabled, NetBird installs the default route in a SEPARATE policy-routing table while the physical
+  # default stays via wlan in the main table — so STRICT rp_filter (the NixOS default) drops the exit's
+  # return traffic on wt0, and every reply (DNS first, then all traffic) times out with the exit ON.
+  # The module ties "client"/"both" -> networking.firewall.checkReversePath = "loose"; "client" does
+  # NOT enable IP forwarding — correct for a host tunnelling only its OWN traffic (not an exit SERVER).
+  # This is the exit-ON half of the DNS fix; the exit-OFF half (mesh dropping the on-exit-only Mullvad
+  # resolver that answers Do53 only inside a Mullvad tunnel) is manamesh estate ADR-0037 / PR #495.
+  # Mesh-agent context: ADR-0008.
+  services.netbird.useRoutingFeatures = "client";
   services.netbird.clients.mesh = {
     port = 51820;
     interface = "wt0";
