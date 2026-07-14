@@ -27,17 +27,18 @@
   # answers ONLY inside a Mullvad tunnel; the DoT endpoint (:853, SNI dns.mullvad.net) is publicly
   # reachable, so it works both ON and OFF the exit node with no exit-pod dependency — and unlike the
   # mesh-pushed Do53 resolver (removed estate-side in manamesh #495 / ADR-0037) it never leaves the
-  # tablet stuck reaching a resolver it can't. DNSOverTLS = "true" (strict) — downgrade-resistant, so a
-  # hostile network can't strip DoT back to cleartext. This does NOT break mesh names: NetBird sets an
-  # explicit PER-LINK DNSOverTLS=off on wt0 (resolvectl shows `-DNSOverTLS` on that link), and a per-link
-  # setting overrides the global one — so manamesh.org keeps resolving over the wt0 mesh resolver (itself
-  # already WireGuard-encrypted). Cost of strict: no Do53 downgrade, so a captive portal that blocks :853
-  # leaves DNS dead until you're past it (the systemd fallback servers are DoT-capable but also :853). If
-  # that bites on the road, drop back to "opportunistic".
+  # tablet stuck reaching a resolver it can't. DNSOverTLS = "opportunistic" NOT "true" on purpose:
+  # NetBird owns per-link DNS on wt0 for manamesh.org, and strict DoT would try to force TLS on that
+  # link too and break mesh-name resolution — opportunistic falls back to Do53 there. Tighten to
+  # "true" only after confirming (resolvectl status) mesh names still resolve. Caveat for hostile
+  # Wi-Fi: a captive portal that blocks :853 can't be escaped via Do53 (Mullvad's :53 is tunnel-only),
+  # so portal logins may need the exit toggled or a temporary resolver; systemd's built-in fallback is
+  # left enabled as the escape hatch (set settings.Resolve.FallbackDNS = "" for strict no-log if you
+  # accept that fragility).
   services.resolved = {
     enable = true;
     settings.Resolve = {
-      DNSOverTLS = "true";
+      DNSOverTLS = "opportunistic";
       MulticastDNS = false;
     };
   };
