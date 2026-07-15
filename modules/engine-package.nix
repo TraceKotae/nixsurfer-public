@@ -40,7 +40,7 @@
         KEY_LOGS="${settings.logsKeyFile}"
         SHKC="${settings.strictHostKeyChecking}"
         SSH_CONFIG="ssh -i $KEY_CONFIG -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC"
-        SSH_LOGS="ssh -i $KEY_LOGS -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC"
+        SSH_LOGS="ssh -i $KEY_LOGS -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC -o ConnectTimeout=10"
 
         log() { echo "[nixsurfer-update] $*" >&2; }  # human progress on STDERR; STDOUT = tokens (check/prepare) + the build's json feed (apply)
         gen_num() { readlink /nix/var/nix/profiles/system 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo '?'; }
@@ -80,12 +80,20 @@
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" add "$f"
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" \
               -c user.email=nixsurfer@fleet -c user.name=nixsurfer commit -q -m "$HOST $1 $ts" || true
-            if ! GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" pull --rebase -q origin "$BRANCH"; then
-              git -C "$FLEETLOGS" rebase --abort 2>/dev/null
-              rm -rf "''${FLEETLOGS:?}/.git/rebase-merge" "''${FLEETLOGS:?}/.git/rebase-apply" 2>/dev/null
-            fi
-            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" push -q origin "$BRANCH" \
-              || log "ledger push failed (offline?) — kept locally, will publish next run." ) || true
+            # Retry reconcile+push a few times to ride out a transient DNS/network blip. If every
+            # attempt fails the entry stays committed locally and the NEXT run republishes it (push
+            # $BRANCH sends ALL queued commits) — a blip never strands or wedges the ledger; it
+            # self-catches-up. (SSH_LOGS carries ConnectTimeout so an unreachable host fails fast.)
+            pushed=0
+            for _ in 1 2 3; do
+              if ! GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" pull --rebase -q origin "$BRANCH"; then
+                git -C "$FLEETLOGS" rebase --abort 2>/dev/null
+                rm -rf "''${FLEETLOGS:?}/.git/rebase-merge" "''${FLEETLOGS:?}/.git/rebase-apply" 2>/dev/null
+              fi
+              if GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" push -q origin "$BRANCH"; then pushed=1; break; fi
+              sleep 3
+            done
+            [ "$pushed" = 1 ] || log "ledger push failed after retries — kept locally, will publish next run." ) || true
         }
 
         # =====================================================================================
