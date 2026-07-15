@@ -389,6 +389,7 @@
   environment.systemPackages = with pkgs; [
     git glab vim wget curl htop             # CLI seeds (glab = GitLab CLI)
     claude-code                             # Anthropic's agentic CLI (nixpkgs-pinned; read-only store = no self-update, so it trails npm latest by ~weeks and advances via flake bumps)
+    gitkraken                               # Git GUI client (unfree, Electron)
     firefox brave google-chrome             # browsers
     thunderbird                             # email
     spotify                                 # music
