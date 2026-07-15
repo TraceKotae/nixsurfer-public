@@ -70,12 +70,21 @@
           { echo "timestamp: $ts"; echo "host: $HOST"; echo "generations: $2";
             echo "outcome: $1"; echo "---"; cat "$3" 2>/dev/null || true; } > "$f"
           ( set +e
-            br=$(git -C "$FLEETLOGS" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "$BRANCH")
+            # Self-heal a wedged clone: an interrupted `pull --rebase` (session killed / suspend)
+            # left .git/rebase-merge + a DETACHED head, after which the old `push HEAD:$br` became
+            # the invalid `HEAD:HEAD` and every entry stranded locally (nixsurfer, 07-10→07-15). So
+            # clear any stray rebase, pin to $BRANCH, and push the branch explicitly (never HEAD:HEAD).
+            git -C "$FLEETLOGS" rebase --abort 2>/dev/null
+            rm -rf "''${FLEETLOGS:?}/.git/rebase-merge" "''${FLEETLOGS:?}/.git/rebase-apply" 2>/dev/null
+            git -C "$FLEETLOGS" checkout -q -B "$BRANCH" 2>/dev/null
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" add "$f"
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" \
               -c user.email=nixsurfer@fleet -c user.name=nixsurfer commit -q -m "$HOST $1 $ts" || true
-            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" pull --rebase -q origin "$br" || true
-            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" push -q origin "HEAD:$br" \
+            if ! GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" pull --rebase -q origin "$BRANCH"; then
+              git -C "$FLEETLOGS" rebase --abort 2>/dev/null
+              rm -rf "''${FLEETLOGS:?}/.git/rebase-merge" "''${FLEETLOGS:?}/.git/rebase-apply" 2>/dev/null
+            fi
+            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" push -q origin "$BRANCH" \
               || log "ledger push failed (offline?) — kept locally, will publish next run." ) || true
         }
 
