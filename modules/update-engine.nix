@@ -128,6 +128,7 @@ in {
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv prepare"; options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv apply";   options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv reboot";  options = [ "NOPASSWD" ]; }
+          { command = "/run/current-system/sw/bin/nixsurfer-update-priv reap";    options = [ "NOPASSWD" ]; }
         ];
       }
     ];

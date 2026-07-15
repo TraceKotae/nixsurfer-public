@@ -55,6 +55,51 @@ let
     flakeIgnore = [ "E501" "E121" "E123" "E126" "E226" "E24" "E704" "W503" "W504" ];
   } (builtins.readFile ./nextcloud-progress.py);
 
+  # Reap helper — purges the freedesktop .Trash-<uid> dirs KDE/gio drop at each account's mount
+  # root and that rclone faithfully syncs to Nextcloud (rclone CAN'T filter mount writes — proven
+  # live 2026-07-15). Purged files move to Nextcloud's OWN server-side trash ("Deleted files",
+  # recoverable). Prints "<files>\t<bytes>" (totals across accounts) on STDOUT; a human log on
+  # STDERR; best-effort (no set -e — a bad account can't hide the rest, and the caller always gets
+  # a total). The update engine's `reap` verb runs it as root (which can read the user-owned
+  # app-passwords) so the cleanup is surfaced + ledgered at each login; exposed at a stable
+  # systemPackages path so the Nextcloud-agnostic engine calls it by name (ADR-0018). Values baked
+  # from the account list (same auth/dav/pw the mount uses); a fresh throwaway rclone.conf per run
+  # (no dependence on the mount being up yet).
+  reapTrash = pkgs.writeShellScriptBin "nextcloud-reap-trash" ''
+    export PATH=${lib.makeBinPath (with pkgs; [ rclone jq gnugrep coreutils ])}:$PATH
+    total_files=0
+    total_bytes=0
+    reap_account() { # $1=davUrl  $2=authUser  $3=appPwFile  $4=label
+      dav="$1"; user="$2"; pw="$3"; label="$4"
+      [ -r "$pw" ] || { echo "reap: app-password for $label unreadable - skipping" >&2; return 0; }
+      conf="$(mktemp /tmp/nc-reap.XXXXXX.conf)" || return 0
+      chmod 600 "$conf"
+      printf '[nc]\ntype = webdav\nurl = %s\nvendor = nextcloud\nuser = %s\npass = %s\n' \
+        "$dav" "$user" "$(rclone obscure "$(cat "$pw")")" > "$conf"
+      while IFS= read -r d; do
+        [ -n "$d" ] || continue
+        d="''${d%/}"
+        js="$(timeout 30 rclone size "nc:$d" --config "$conf" --json 2>/dev/null || echo '{}')"
+        objs="$(printf '%s' "$js" | jq -r '.count // 0' 2>/dev/null)"
+        byts="$(printf '%s' "$js" | jq -r '.bytes // 0' 2>/dev/null)"
+        case "$objs" in ""|*[!0-9]*) objs=0 ;; esac
+        case "$byts" in ""|*[!0-9]*) byts=0 ;; esac
+        if timeout 60 rclone purge "nc:$d" --config "$conf" >/dev/null 2>&1; then
+          echo "reap: $label/$d - $objs file(s), $byts B -> Nextcloud Deleted files" >&2
+          total_files=$((total_files + objs))
+          total_bytes=$((total_bytes + byts))
+        else
+          echo "reap: purge failed for $label/$d - left in place" >&2
+        fi
+      done < <(timeout 30 rclone lsf nc: --config "$conf" --dirs-only 2>/dev/null | grep -E '^\.Trash-[0-9]+/$')
+      rm -f "$conf"
+    }
+    ${lib.concatMapStringsSep "\n    " (a:
+      "reap_account ${lib.escapeShellArg a.davUrl} ${lib.escapeShellArg a.username} ${lib.escapeShellArg a.passwordFile} ${lib.escapeShellArg a.name}"
+    ) accounts}
+    printf '%s\t%s\n' "$total_files" "$total_bytes"
+  '';
+
   mountUnit = a: {
     description = "On-demand Nextcloud mount (${a.name})";
     wantedBy = [ "default.target" ];
@@ -187,7 +232,7 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
-    environment.systemPackages = with pkgs; [ rclone fuse3 zenity ];
+    environment.systemPackages = (with pkgs; [ rclone fuse3 zenity ]) ++ [ reapTrash ]; # reapTrash → /run/current-system/sw/bin/nextcloud-reap-trash (engine `reap` verb)
 
     # /etc/nixsurfer holds the fleet's staged secrets, created 0700 root at install for the root-only
     # keys (deploy-key etc.). The mounts run as cfg.user (USER services) and must TRAVERSE this dir to

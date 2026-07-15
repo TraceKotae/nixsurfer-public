@@ -234,6 +234,31 @@
             systemctl reboot
             ;;
 
+          reap)
+            # Best-effort Nextcloud desktop-trash reaper, surfaced + ledgered at each login. The
+            # reap logic and per-account details live in the Nextcloud module, exposed at a STABLE
+            # path so this (Nextcloud-agnostic) engine just calls it by name (ADR-0018); an absent
+            # path ⇒ nothing to do. STDOUT: "REAPED<TAB>files<TAB>bytes" or "REAP-SKIPPED". Never
+            # fails the login — the reaper is best-effort and so are we.
+            REAP=/run/current-system/sw/bin/nextcloud-reap-trash
+            [ -x "$REAP" ] || { echo "REAP-SKIPPED"; exit 0; }
+            rlog=$(mktemp /tmp/nixsurfer-reap.XXXXXX.log)
+            rf=0; rb=0
+            if rout=$("$REAP" 2>"$rlog"); then
+              rf=$(printf '%s' "$rout" | cut -f1); rb=$(printf '%s' "$rout" | cut -f2)
+            fi
+            [ -n "$rf" ] || rf=0; case "$rf" in *[!0-9]*) rf=0 ;; esac
+            [ -n "$rb" ] || rb=0; case "$rb" in *[!0-9]*) rb=0 ;; esac
+            if [ "$rf" -gt 0 ]; then
+              { echo "files: $rf"; echo "bytes: $rb"; echo "---"; cat "$rlog" 2>/dev/null || true; } > "$rlog.full"
+              write_ledger reaped-trash "$rf files / $rb bytes" "$rlog.full"
+              rm -f "$rlog.full"
+            fi
+            rm -f "$rlog"
+            printf 'REAPED\t%s\t%s\n' "$rf" "$rb"
+            exit 0
+            ;;
+
           *)
             echo "usage: nixsurfer-update-priv check|prepare|apply|reboot" >&2; exit 64 ;;
         esac

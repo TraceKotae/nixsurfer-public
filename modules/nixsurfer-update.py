@@ -207,6 +207,43 @@ def check():
     return "error", "", ""
 
 
+def _human_size(n: int) -> str:
+    """Bytes → MB/GB for the surfaced line (base-2, labelled MB/GB)."""
+    mib = n / 2**20
+    return f"{mib / 1024:.2f} GB" if mib >= 1024 else f"{mib:.1f} MB"
+
+
+def reap_trash() -> None:
+    """Tidy the Nextcloud desktop-trash — surfaced + best-effort, run every login. The privileged
+    `reap` verb purges the .Trash-<uid> dirs the desktop drops on the rclone mounts (which would
+    otherwise sync to Nextcloud and eat quota), moving them into Nextcloud's OWN server-side trash
+    ('Deleted files', recoverable), and records it in the fleet log. We show what was reclaimed and
+    stay silent when there was nothing (or the reaper isn't present). A reap hiccup must never block
+    the login, so this is fully guarded + time-boxed."""
+    spin = Spinner("dots", style="cyan")
+    try:
+        with Live(row_panel(spin, "tidying the Nextcloud trash…", "nextcloud", "cyan"),
+                  console=console, refresh_per_second=12.5, transient=True):
+            p = subprocess.run(["sudo", "-n", PRIV, "reap"], text=True,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
+        out = p.stdout
+    except Exception:
+        return
+    line = next((ln for ln in out.splitlines() if ln.startswith("REAPED")), "")
+    parts = line.split("\t")
+    if len(parts) < 3:
+        return
+    try:
+        count, byts = int(parts[1]), int(parts[2])
+    except ValueError:
+        return
+    if count <= 0:
+        return
+    console.print(box(f"🗑  reclaimed [bold]{_human_size(byts)}[/] · cleared [bold]{count}[/] "
+                      f"trashed file(s) from Nextcloud   [dim]recoverable in Deleted files[/]",
+                      "nextcloud", "cyan"))
+
+
 def engine_bump() -> None:
     """Self-update, stage 1 (UI half; ADR-0018). Ask root to `prepare`: when the engine
     files changed in the pulled commit, it builds JUST the engine and stages it; we then
@@ -492,6 +529,8 @@ def main() -> None:
     settle(SETTLE_SECS)
     if not wait_online(NET_TIMEOUT):
         bye(0)
+
+    reap_trash()  # surface + ledger the Nextcloud desktop-trash cleanup (best-effort, every login)
 
     status, short, subject = check()
 
