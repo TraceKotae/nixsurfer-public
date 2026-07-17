@@ -87,7 +87,7 @@
   environment.plasma6.excludePackages = with pkgs.kdePackages; [
     elisa                       # music player — unused (cf. dropped gnome-music)
     khelpcenter                 # help center — unused (cf. dropped yelp)
-    plasma-browser-integration  # browser-extension bridge — unused (we use Firefox/Brave/Chrome directly)
+    plasma-browser-integration  # browser-extension bridge — unused (we use Firefox/Brave directly)
     oxygen                      # legacy theme — unused (Breeze is the default)
     kdeconnect-kde              # phone-pairing daemon — unused on the PoC
     plasma-vault                # encrypted vaults — unused
@@ -382,15 +382,24 @@
   nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
   nixpkgs.config.allowUnfree = true;
 
+  # Git with LFS wired in system-wide: programs.git installs git and writes /etc/gitconfig with the
+  # filter.lfs smudge/clean/process hooks, so cloning an LFS repo transparently fetches its objects
+  # for every user (no per-user `git lfs install`). The update engine pins its own pkgs.git; this is
+  # for interactive use.
+  programs.git = {
+    enable = true;
+    lfs.enable = true;
+  };
+
   # --- Packages: CLI seeds, browsers, and the user's desktop apps -----------
   # maliit-keyboard = the Plasma virtual keyboard referenced by kwinrc above; qtsensors lets Plasma
   # read the accelerometer for tablet auto-rotation. libreoffice-qt6-fresh is the Qt6 VCL build, so it
   # picks up native KDE theming + file dialogs under Plasma (the GTK build wouldn't).
   environment.systemPackages = with pkgs; [
-    git glab vim wget curl htop             # CLI seeds (glab = GitLab CLI)
+    glab vim wget curl htop                 # CLI seeds (glab = GitLab CLI; git + git-lfs come from programs.git above)
     claude-code                             # Anthropic's agentic CLI (nixpkgs-pinned; read-only store = no self-update, so it trails npm latest by ~weeks and advances via flake bumps)
     gitkraken                               # Git GUI client (unfree, Electron)
-    firefox brave google-chrome             # browsers
+    firefox brave                           # browsers
     thunderbird                             # email
     spotify                                 # music
     # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
