@@ -36,3 +36,4 @@ never rewrite).
 | [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed |
 | [0017](0017-printing-and-scanning.md) | Printing & scanning: driverless, network-first | Accepted |
 | [0018](0018-engine-self-bump.md) | Engine self-bump: update the updater before the system build | Proposed |
+| [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |

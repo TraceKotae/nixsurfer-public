@@ -24,6 +24,10 @@ let
 
   flakeIgnore = [ "E501" "E121" "E123" "E126" "E226" "E24" "E704" "W503" "W504" ];
 
+  # The preview-plugin allowlist, written into BOTH KDE config layers below (see the comment there for
+  # why two). One definition so the layers can never drift apart and disagree about what may read a file.
+  previewPlugins = "nixsurferncthumbnail,directorythumbnail";
+
   # The account routing table the (single, shared) thumbnailer reads: a JSON file passed by store path —
   # no shell/env escaping, and it exposes only mount/server/user/pwfile-PATH (passwords stay in their files).
   ncAccountsJson = pkgs.writeText "nc-accounts.json" (builtins.toJSON
@@ -87,14 +91,48 @@ in {
     # download. directorythumbnail stays: it builds folder previews by asking KIO to thumbnail contained
     # entries, which routes images/videos back through our (no-download) plugin.
     #
-    # AIRTIGHT — do NOT add the doc/archive/audio thumbnailers here. The enabled list is GLOBAL (KIO has
-    # no per-path control) and Nextcloud only previews images/videos, so enabling e.g. the PDF or comicbook
-    # readers would DOWNLOAD those types when browsed on a mount — comicbookthumbnail claims every archive
-    # format (zip/rar/7z/tar/gz) and will pull whole archives. Local off-mount docs show generic icons;
-    # that's the price of the no-download guarantee (the leak was caught + this lesson learned on nixmain).
+    # Folder previews are the sharp edge here: the worker builds one by THUMBNAILING THE FILES INSIDE the
+    # folder (kio-extras thumbnail.cpp, thumbForDirectory → createSubThumbnail). createSubThumbnail does
+    # gate on the enabled list, so a .zip is skipped — but only if the list actually reached the worker.
+    #
+    # TWO files, because KIO resolves that list PER APPLICATION, and the apps do NOT agree:
+    #   • Dolphin — reads its own dolphinrc, forwards it to the worker as `enabledPlugins` metadata
+    #     (KIO filepreviewjob.cpp). Covered by dolphinrc.
+    #   • The KDE file dialog (KFilePreviewGenerator) — reads `dolphinrc` too, explicitly, whatever app
+    #     it is embedded in. Also covered by dolphinrc.
+    #   • A caller that passes no list — KIO::PreviewJob falls back to `[PreviewSettings] Plugins` in ITS
+    #     OWN rc, with kdeglobals underneath. Covered only once kdeglobals carries the allowlist.
+    #   • The worker itself, when reached without that metadata (a direct thumbnail:/ request rather than
+    #     via PreviewJob) — falls back to KIO::PreviewJob::defaultPlugins() = every installed thumbnailer
+    #     bar textthumbnail, which INCLUDES comicbookthumbnail (application/zip + x-tar/x-gzip/x-rar/
+    #     x-7z-compressed; it reads the archive to render a cover). Also covered only via kdeglobals.
+    # Hence the allowlist goes in kdeglobals as well — the layer every KConfig lookup falls through to.
+    # On a --vfs-cache-mode full mount an open-for-read pulls the WHOLE object, so one stray archive
+    # thumbnail is a whole-file download.
+    #
+    # NOT covered by either file: an app that hands PreviewJob its own explicit plugin list, since that
+    # bypasses KConfig entirely. Gwenview does exactly this — `KIO::PreviewJob::availablePlugins()`, i.e.
+    # EVERY installed thumbnailer (gwenview thumbnailprovider.cpp). Config cannot reach it; the only
+    # controls are which plugins exist on disk, or not shipping the app. See ADR-0019.
+    #
+    # `[$i]` marks the key IMMUTABLE (KDE kiosk): a user-level ~/.config/<app>rc can no longer override
+    # it. Without that, ticking a box in Dolphin's Previews settings silently rewrites the list into the
+    # user's rc and the no-download guarantee is gone with no visible trace. Both files carry the same
+    # `previewPlugins` value, so it cannot matter which layer wins.
+    #
+    # AIRTIGHT — do NOT add the doc/archive/audio thumbnailers here. The list cannot be scoped to a path
+    # (KIO has no per-path control) and Nextcloud only previews images/videos, so enabling e.g. the PDF or
+    # comicbook readers would DOWNLOAD those types when browsed on a mount. Local off-mount docs show
+    # generic icons; that's the price of the no-download guarantee (lesson first learned on nixmain).
     environment.etc."xdg/dolphinrc".text = ''
       [PreviewSettings]
-      Plugins=nixsurferncthumbnail,directorythumbnail
+      Plugins[$i]=${previewPlugins}
+    '';
+
+    # The same allowlist for every non-Dolphin KDE app (kdeglobals is KConfig's shared fallback layer).
+    environment.etc."xdg/kdeglobals".text = ''
+      [PreviewSettings]
+      Plugins[$i]=${previewPlugins}
     '';
 
     # Open folders in Dolphin and PDFs in Okular (was Brave under GNOME — Okular is native and better on
