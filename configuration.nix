@@ -389,6 +389,31 @@
   programs.git = {
     enable = true;
     lfs.enable = true;
+
+    # Make the *upload* half of `git lfs install` ride along with every clone/init, zero-touch:
+    # `git clone` runs `git init`, which seeds .git/ from this template — git's stock template with
+    # the git-lfs hooks overlaid — so pre-push (object upload) and the post-* hooks land in every new
+    # repo with no per-repo `git lfs install`. Downloads already work fleet-wide via filter.lfs above;
+    # repos cloned before this aren't retrofitted (run `git lfs install` in them once). Each hook
+    # no-ops when git-lfs isn't on PATH — belt-and-suspenders so a git-lfs-less context (e.g. a service
+    # with a restricted PATH) gets an inert hook, never a hard error; filter.lfs.required still fails
+    # loudly where it matters.
+    config.init.templateDir =
+      let
+        lfsHook = name: pkgs.writeText "git-lfs-hook-${name}" ''
+          #!/bin/sh
+          command -v git-lfs >/dev/null 2>&1 || exit 0
+          exec git lfs ${name} "$@"
+        '';
+      in
+      pkgs.runCommand "git-lfs-template" { } ''
+        cp -r ${pkgs.git}/share/git-core/templates "$out"
+        chmod -R u+w "$out"
+        install -m755 ${lfsHook "pre-push"}      "$out/hooks/pre-push"
+        install -m755 ${lfsHook "post-checkout"} "$out/hooks/post-checkout"
+        install -m755 ${lfsHook "post-commit"}   "$out/hooks/post-commit"
+        install -m755 ${lfsHook "post-merge"}    "$out/hooks/post-merge"
+      '';
   };
 
   # --- Packages: CLI seeds, browsers, and the user's desktop apps -----------
