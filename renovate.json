@@ -9,7 +9,7 @@
   "nix": { "enabled": true },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["after 6pm on friday"],
+    "schedule": ["after 7am and before 1pm on friday"],
     "automerge": true
   },
   "automerge": true,

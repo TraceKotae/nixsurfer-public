@@ -21,13 +21,17 @@ that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
 ## Decision
 
 - **Producer — self-hosted Renovate** (`.github/workflows/renovate.yml`, `renovate.json`): weekly
-  (Friday evenings, Berlin — so the update lands across the weekend, when Daniel is around to catch a regression), the `nix` manager + `lockFileMaintenance` bump `flake.lock` and open a PR. It runs
+  (Friday **mornings**, Berlin — moved from evenings 2026-07-31: the estate cache, manamesh ADR-0060 /
+  our ADR-0020, pre-builds every merged tip on msa2, so a morning merge gives msa2 a fixed
+  late-morning build slot and a warm cache hours before any login; the update still sits over the
+  weekend when Daniel is around to catch a regression), the `nix` manager + `lockFileMaintenance` bump
+  `flake.lock` and open a PR. It runs
   under a **GitHub App token** (reusing manamesh's Renovate App), not `GITHUB_TOKEN` — whose PRs don't
   trigger CI, so the gate (and thus automerge) would never fire.
-- **Autonomous — Renovate self-merges on green** (`automerge`; runs Friday evening + a daily safety net): GitHub branch
+- **Autonomous — Renovate self-merges on green** (`automerge`; runs Friday morning ×2 + a daily safety net): GitHub branch
   protection / platform auto-merge need **Pro on a private repo**, so instead of those, Renovate merges
   the PR itself via API on a later run once `flake check` is green — no admin action. The bump is weekly
-  (lockFileMaintenance, **Friday evenings**, Berlin — so it lands across the weekend when Daniel can react); a second Friday run merges it once green, and the daily run is a safety net.
+  (lockFileMaintenance, **Friday mornings**, Berlin); the second Friday run merges it once green, and the daily run is a safety net.
   The PR + check are the visibility/record. **Major** nixpkgs/nixos-hardware bumps (release migrations —
   stateVersion, kernel; ADR-0005) are held to PR-only.
 - **Gate — `nix flake check`** (`.github/workflows/flake-check.yml`, on PRs to `main`): evaluates the

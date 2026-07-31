@@ -5,18 +5,25 @@
 # A GitHub App token (not GITHUB_TOKEN) is required so Renovate's PRs actually trigger the flake-check
 # gate (GITHUB_TOKEN-authored PRs don't fire CI). NOTE: GitHub branch protection / platform auto-merge
 # need Pro on a PRIVATE repo, so we rely on Renovate's OWN automerge (it merges via API on a later run
-# once the check is green). So the schedule opens the bump Friday evening (Berlin), a second run an hour
-# later merges it once green, and a daily run is a safety net — landing the weekly update across the
-# weekend, when Daniel is around to catch a regression.
+# once the check is green). So the schedule opens the bump Friday MORNING (Berlin), a second run two
+# hours later merges it once green, and a daily run is a safety net — the update is offered from the
+# next login and sits over the weekend, when Daniel is around to catch a regression.
+#
+# Friday MORNING since 2026-07-31 (was evening): the estate cache (manamesh ADR-0060) pre-builds every
+# merged tip on msa2 within ~15 min — a morning merge makes "msa2 is building configs" a fixed,
+# predictable Friday-late-morning slot (clear of evening game/recording loads) and has the cache warm
+# hours before any login. Cron is UTC; Berlin reads 1h earlier in winter — renovate.json's schedule
+# window ("after 7am and before 1pm on friday") covers both offsets.
 name: renovate
 
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "17 17 * * 5" # Fri ~19:17 Berlin — open the weekly flake.lock bump (lockFileMaintenance window)
-    - cron: "17 19 * * 5" # Fri ~21:17 Berlin — merge it once flake-check is green
-    - cron: "17 9 * * *"  # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping. Never bumps:
-                          #                       the lock bump only fires inside the Friday-evening window.
+    - cron: "17 6 * * 5" # Fri ~08:17 Berlin (07:17 winter) — open the weekly flake.lock bump (lockFileMaintenance window)
+    - cron: "17 8 * * 5" # Fri ~10:17 Berlin — merge it once flake-check is green; msa2's builder tick
+                         #                     (:07/15) then makes ~10:22–11:05 Berlin the weekly build hour
+    - cron: "17 9 * * *" # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping. Never bumps:
+                         #                       the lock bump only fires inside the Friday-morning window.
 
 permissions:
   contents: read
