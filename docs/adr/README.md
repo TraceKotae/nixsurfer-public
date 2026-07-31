@@ -23,7 +23,7 @@ never rewrite).
 | [0002](0002-standalone-per-machine-config-repos.md) | Standalone per-machine config repos | Proposed |
 | [0003](0003-login-triggered-local-update-engine.md) | Login-triggered, consented, local update engine | Proposed |
 | [0004](0004-switch-boot-rollback-model.md) | switch-vs-boot + rollback model | Proposed |
-| [0005](0005-build-locally-pin-surface-kernel.md) | Build locally on cache.nixos.org; pin the Surface kernel | Proposed |
+| [0005](0005-build-locally-pin-surface-kernel.md) | Build locally on cache.nixos.org; pin the Surface kernel | Proposed (amended by [0020](0020-consume-estate-nix-cache.md)) |
 | [0006](0006-no-sops-extra-files-bootstrap-two-keys.md) | No sops; install-time `--extra-files` bootstrap; two scoped keys | Proposed |
 | [0007](0007-fleet-update-ledger.md) | Fleet update ledger (shared `fleet-logs` repo) | Proposed |
 | [0008](0008-netbird-friend-peer-agent.md) | NetBird friend-peer agent (identity owned in manamesh) | Proposed |
@@ -37,3 +37,4 @@ never rewrite).
 | [0017](0017-printing-and-scanning.md) | Printing & scanning: driverless, network-first | Accepted |
 | [0018](0018-engine-self-bump.md) | Engine self-bump: update the updater before the system build | Proposed |
 | [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |
+| [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005) |

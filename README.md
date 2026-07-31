@@ -54,6 +54,9 @@ guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock`, opens a PR that **auto-merges once `flake check` is green** (ADR-0015), and the next login
 offers it like any other commit. The login terminal shows a freshness line — `packages N days old …`.
+Since **ADR-0020** the estate cache (manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the
+mesh even a Surface-kernel bump arrives as a signed download instead of an hours-long local compile —
+off-mesh, builds proceed locally exactly as before (the cache is an accelerator, never a dependency).
 
 Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
 boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —

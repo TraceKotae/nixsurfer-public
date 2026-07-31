@@ -379,7 +379,24 @@
 
   # --- Nix / nixpkgs --------------------------------------------------------
   nix.settings.experimental-features = [ "nix-command" "flakes" ];
-  nix.settings.max-jobs = 2; # tame the rare 8 GB Surface-kernel compile (ADR-0005)
+  nix.settings.max-jobs = 2; # tame the 8 GB Surface-kernel compile when it IS local (ADR-0005; rare since ADR-0020)
+
+  # Estate nix cache (ADR-0020 — the accelerator ADR-0005 reserved; manamesh ADR-0060):
+  # msa2 pre-builds this repo's main-tip toplevel within ~15 min of every push and serves
+  # its store SIGNED on the mesh — so the engine's `nix build` substitutes even the
+  # Surface kernel instead of compiling it for hours at throttle temperatures. Integrity
+  # is the ed25519 narinfo signature below (plain HTTP over WireGuard is deliberate); the
+  # cache's priority 30 beats cache.nixos.org's 40, so the mesh is the first stop.
+  # NEVER a dependency: off-mesh the name NXDOMAINs instantly (public DNS has no estate
+  # records) and the build proceeds exactly as before — connect-timeout/fallback are the
+  # degrade knobs, and narinfo-cache-negative-ttl keeps a just-published kernel from
+  # being masked by an early miss for an hour. Ops guide: manamesh docs/runbook-nixcache.md.
+  nix.settings.extra-substituters = [ "http://nixcache.manamesh.org:5000" ];
+  nix.settings.extra-trusted-public-keys = [ "nixcache.manamesh.org-1:vLemMlmb/7Bq7oP6Tzwih/gS1xc2yPQwPWNheh8Qfp4=" ];
+  nix.settings.connect-timeout = 5;
+  nix.settings.fallback = true;
+  nix.settings.narinfo-cache-negative-ttl = 60;
+
   nixpkgs.config.allowUnfree = true;
 
   # Git with LFS wired in system-wide: programs.git installs git and writes /etc/gitconfig with the
