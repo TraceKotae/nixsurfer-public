@@ -23,7 +23,7 @@
     # --- root wrapper: `nixsurfer-update-priv check | prepare | apply | reboot` ------------
     nixsurfer-update-priv = pkgs.writeShellApplication {
       name = "nixsurfer-update-priv";
-      runtimeInputs = with pkgs; [ git openssh jq gnugrep gnused coreutils systemd nix-output-monitor util-linux ];
+      runtimeInputs = with pkgs; [ git openssh jq gnugrep gnused coreutils systemd util-linux ];
       text = ''
         # writeShellApplication sets: set -euo pipefail
         export HOME=/root
@@ -68,7 +68,19 @@
           dir="$FLEETLOGS/$HOST"; mkdir -p "$dir"
           f="$dir/''${ts}_$1.log"
           { echo "timestamp: $ts"; echo "host: $HOST"; echo "generations: $2";
-            echo "outcome: $1"; echo "---"; cat "$3" 2>/dev/null || true; } > "$f"
+            echo "outcome: $1"; echo "---";
+            # Cap the body (ADR-0021): fleet-logs is append-only and grows forever, and a
+            # kernel-compile week's build log is tens of thousands of lines. Errors live at
+            # the END, so an oversized body keeps a head for context and a generous tail
+            # for diagnosis.
+            n=$(wc -l < "$3" 2>/dev/null || echo 0); n=''${n:-0}
+            if [ "$n" -gt 3000 ]; then
+              head -n 500 "$3" 2>/dev/null || true
+              echo "[ledger cap: $((n - 2500)) lines omitted]"
+              tail -n 2000 "$3" 2>/dev/null || true
+            else
+              cat "$3" 2>/dev/null || true
+            fi; } > "$f"
           ( set +e
             # Self-heal a wedged clone: an interrupted `pull --rebase` (session killed / suspend)
             # left .git/rebase-merge + a DETACHED head, after which the old `push HEAD:$br` became
@@ -186,24 +198,56 @@
             cd "$WORK" || { log "cannot cd to $WORK"; exit 1; }
             old_gen=$(gen_num)
             ATTR="$REPO#nixosConfigurations.$HOST.config.system.build.toplevel"
-            buildjson=$(mktemp /tmp/nixsurfer-build.XXXXXX.json)
             buildlog=$(mktemp /tmp/nixsurfer-build.XXXXXX.log)
             rm -f "$WORK/result"
 
             log "building the new configuration…"
             # Stream the build's internal-json feed to STDOUT — the orchestrator renders it as the
-            # live progress bar (packages done/total, download + compile stats) — while tee keeps a
-            # copy for the ledger. The build's success is its OWN exit code ($brc); the display side
-            # can never affect the result.
+            # live progress bar (packages done/total, download + compile stats) — while a side
+            # filter distils the SAME stream into $buildlog for the ledger (ADR-0021): msg + start
+            # events at level<=3 (errors, "copying path … from …", "building ….drv") and per-drv
+            # build-log lines (result type 101), nothing else. The raw feed is dominated by
+            # progress ticks (∝ bytes moved — 11.8 GB on the 2026-07-31 substitution week) and
+            # never touches the disk; the old post-hoc `nom --json` re-render (O(feed), ~50 min
+            # single-core on that same week) is gone with it. `tee -p` shrugs off a dying filter,
+            # so the display feed and the build verdict can never be hurt by the ledger side; the
+            # build's success stays its OWN exit code ($brc). The filter writes to .part and mv's
+            # into place on exit — the bounded poll below is the only synchronization needed
+            # (bash does not let us `wait` on a process substitution spawned inside a pipeline).
+            t0=$(date -u +%s)
             brc=0
             nix build "$ATTR" --out-link "$WORK/result" --log-format internal-json -v 2>&1 \
-              | tee "$buildjson" || brc=$?
-            nom --json < "$buildjson" > "$buildlog" 2>&1 || cp "$buildjson" "$buildlog"  # plain log for the ledger
+              | tee -p >( { jq -Rr '
+                    if startswith("@nix ") then
+                      ( ltrimstr("@nix ") | fromjson? // {}
+                        | if .action == "msg" and ((.level // 9) <= 3) then (.msg // empty)
+                          elif .action == "start" and ((.level // 9) <= 3) then (.text // empty)
+                          elif .action == "result" and .type == 101 then ((.fields[0] // empty) | tostring)
+                          else empty end )
+                    else . end
+                    | select(. != "")' > "$buildlog.part" 2>/dev/null || true; } \
+                  ; mv -f "$buildlog.part" "$buildlog" 2>/dev/null || true ) \
+              || brc=$?
+            t1=$(date -u +%s)
+            # .part exists from build start; its disappearance = the filter is done (<=10 s grace).
+            tries=0
+            while [ -e "$buildlog.part" ] && [ "$tries" -lt 50 ]; do sleep 0.2; tries=$((tries + 1)); done
+            [ -s "$buildlog" ] || echo "(the ledger filter produced no output — see the session journal)" > "$buildlog"
+
+            # Cache-vs-local, first-class in every entry (what the nixcache runbook's tracking
+            # recipe previously grepped out of the rendered log).
+            subst_all=$(grep -c "^copying path '" "$buildlog" 2>/dev/null || true); subst_all=''${subst_all:-0}
+            subst_cache=$(grep -c "from 'http://nixcache\.manamesh\.org" "$buildlog" 2>/dev/null || true); subst_cache=''${subst_cache:-0}
+            built_local=$(grep -c "^building '/nix/store/" "$buildlog" 2>/dev/null || true); built_local=''${built_local:-0}
+            summary="$subst_all paths substituted ($subst_cache from the estate cache), $built_local derivations built locally, $((t1 - t0))s wall"
+            log "build summary: $summary"
+            { echo "build-summary: $summary"; echo "---"; cat "$buildlog"; } > "$buildlog.hdr" \
+              && mv -f "$buildlog.hdr" "$buildlog"
 
             if [ "$brc" != 0 ]; then
               # An interrupt (Ctrl-C / killed session) is not a broken commit — record it
               # honestly so the fleet ledger separates "someone stopped it" from "won't build".
-              if [ "$brc" = 130 ] || grep -q "interrupted by the user" "$buildjson" 2>/dev/null; then
+              if [ "$brc" = 130 ] || grep -q "interrupted by the user" "$buildlog" 2>/dev/null; then
                 log "BUILD INTERRUPTED — nothing changed."
                 write_ledger interrupted "$old_gen->$old_gen" "$buildlog"; exit 1
               fi

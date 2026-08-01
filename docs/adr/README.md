@@ -38,3 +38,4 @@ never rewrite).
 | [0018](0018-engine-self-bump.md) | Engine self-bump: update the updater before the system build | Proposed |
 | [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |
 | [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005) |
+| [0021](0021-distilled-build-ledger.md) | Distil the build feed for the ledger (no raw feed on disk, no nom re-render) | Accepted (amends 0007) |
