@@ -1,6 +1,6 @@
 # 21. Distil the build feed for the ledger (no raw feed on disk, no nom re-render)
 
-- Status: Accepted
+- Status: Accepted — validated in production 2026-08-01 (first entry: gen 50→51)
 - Date: 2026-07-31
 - Deciders: Daniel
 - Amends: ADR-0007 (ledger entries gain a summary header and a size cap; the
@@ -51,3 +51,20 @@ One pipeline change plus a ledger tweak, both in `engine-package.nix`:
 - Trade-off accepted: a ledger entry is no longer the full nom-rendered transcript.
   Full-fidelity output still exists live in the session; the ledger keeps everything
   diagnostic (errors, build logs up to the cap, the substitution story).
+
+## Validation (in production, 2026-08-01)
+
+The deploying run was itself the first test: `prepare` staged the new engine from the
+pulled commit and `apply` handed over to it (ADR-0018), so the merge's own ledger entry
+(`20260801T102924Z_updated_50->51`) is already new-machinery output — 73 lines, led by
+`build-summary: 0 paths substituted (0 from the estate cache), 14 derivations built
+locally, 18s wall`, per-drv build logs kept, no progress ticks. Merge-to-ledger was
+~80 s end to end.
+
+Two things that run could not show:
+
+- the steady-state `ENGINE-UNCHANGED` path — the docs-only commit adding this section
+  exercises exactly that (the now-current engine runs the whole update itself);
+- distillation at scale — the first cache-substitution week (the Friday Renovate train)
+  is the real test of the numbers in Context: check that entry's size and that `/tmp`
+  stays at KB–MB scale.
