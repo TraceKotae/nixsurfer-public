@@ -150,6 +150,22 @@
     };
   };
 
+  # --- Electron apps render natively on Wayland -----------------------------
+  # The one thing NixMain does around Discord that transfers here (zaneyos modules/core/system.nix).
+  # nixpkgs' Electron wrappers add the Wayland flags only when NIXOS_OZONE_WL is set — discord's
+  # adds `--ozone-platform=wayland --enable-features=WaylandWindowDecorations --enable-wayland-ime`
+  # — and they guard on WAYLAND_DISPLAY as well, so an X11 fallback session is untouched. Without it
+  # every Electron app lands on XWayland, which on this machine costs two things that matter: text
+  # is resampled (eDP-1 runs at scale 2, above), and there is no Wayland IME — meaning maliit never
+  # comes up, on a tablet whose keyboard detaches. It applies to every Electron app here, brave and
+  # gitkraken included; that is deliberate, for the same two reasons.
+  #
+  # sessionVariables, NOT variables: these land in /etc/pam/environment, and pam_env applies them to
+  # the GDM-started session itself (verified on-device — GTK_PATH and LANG arrive exactly that way).
+  # /etc/set-environment, which `environment.variables` feeds, would not reach it: that is the same
+  # trap the LibreOffice DICPATH wrapper works around below.
+  environment.sessionVariables.NIXOS_OZONE_WL = "1";
+
   # React to KWin tablet-mode changes (org.kde.KWin.TabletModeManager.tabletMode + the tabletModeChanged
   # signal). Two things KWin doesn't get right on the Surface by itself:
   #  1. OSK — show the on-screen keyboard only in TABLET mode (cover folded back / detached), hide it in
@@ -483,6 +499,18 @@
     firefox brave                           # browsers
     thunderbird                             # email
     spotify                                 # music
+    # Chat, as on NixMain (zaneyos modules/core/packages.nix — the stable client, not a fork).
+    # Unfree, so cache.nixos.org has no binary; unlike the slicer that costs a 22 MiB fetch and a
+    # patchelf, not a source build, so it stays in nixpkgs where `main` pins its version.
+    # That pin is the thing to know about this package: the store is read-only, so Discord's own
+    # updater cannot run, and Discord hard-blocks clients it considers too old (26.05 carries
+    # 1.0.138; upstream stable was 1.0.158 the day this landed). What keeps that from bricking the
+    # app is nixpkgs' `disableUpdates` (default on), which runs Flathub's own
+    # disable-breaking-updates.py at every launch and turns the lockout back into a nag. If a
+    # server-side minimum ever wins anyway, the answer is the Flathub build (modules/flatpak.nix,
+    # ADR-0024) — not a hand-pinned src like claude-code's, because Discord ships no stable URL
+    # shape worth pinning.
+    discord                                 # chat (unfree)
     # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
     # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
     # which the stock wrapper scans for share/hunspell — is absent from the session env
