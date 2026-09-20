@@ -78,5 +78,13 @@
     # CI also BUILDS the engine (shellcheck + flake8 run at build time, ADR-0018) — a Renovate
     # bump that breaks the scripts' toolchain fails the PR gate instead of the device.
     checks.x86_64-linux.engine = self.packages.x86_64-linux.engine;
+
+    # ...and BUILDS the claude-code pin (the overlay in configuration.nix) — which is the thing that
+    # lets Renovate automerge its own bumps of that pin: the custom manager rewrites the version
+    # marker, a post-upgrade task rewrites the digest, and this check is the only proof the two agree.
+    # A stale hash, or a release with no linux-x64 binary yet, fails HERE rather than at the device's
+    # next login. Taken from the host's own pkgs on purpose: that set carries both the overlay and
+    # allowUnfree, neither of which legacyPackages (used above) has — claude-code's licence is unfree.
+    checks.x86_64-linux.claude-code = self.nixosConfigurations.nixsurfer.pkgs.claude-code;
   };
 }

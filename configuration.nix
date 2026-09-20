@@ -478,11 +478,31 @@
   environment.systemPackages = with pkgs; [
     glab vim wget curl htop                 # CLI seeds (glab = GitLab CLI; git + git-lfs come from programs.git above)
     sops age age-plugin-yubikey yubikey-manager # admin station (ADR-0022): estate secrets, opened by the YubiKey
-    claude-code                             # Anthropic's agentic CLI (nixpkgs-pinned; read-only store = no self-update, so it trails npm latest by ~weeks and advances via flake bumps)
+    claude-code                             # Anthropic's agentic CLI (version pinned ahead of nixpkgs below; read-only store = no self-update)
     gitkraken                               # Git GUI client (unfree, Electron)
     firefox brave                           # browsers
     thunderbird                             # email
     spotify                                 # music
+    # Slicer for the Bambu printer. nixpkgs marks it unfree, and not over branding: Bambu Studio
+    # downloads and dlopens a proprietary networking library at first launch whose source upstream
+    # does not ship (the SFC called that an ongoing AGPLv3 violation), so the whole package inherits
+    # `unfree` — allowUnfree above already covers it. The consequence here is build economy, not
+    # licensing: Hydra never builds unfree, so cache.nixos.org has no binary and this — plus its own
+    # wxwidgets 3.1.7 — is a source build. On the mesh msa2 does it once per bump (ADR-0020); cold
+    # cache or off-mesh this Surface does it, in hours. That is the bargain the Surface kernel
+    # already makes, so decline the login prompt until the cache is warm if the compile is unwelcome.
+    #
+    # NixMain runs this as a Flathub Flatpak instead (zaneyos modules/core/flatpak.nix), and its
+    # reason was NVIDIA — the proprietary GL stack leaves the plate blank, which the nixpkgs build
+    # answers with a Mesa/zink flag (withNvidiaGLWorkaround, default off). Iris Xe has neither
+    # problem, so a second package manager, and a version stream the login engine does not own,
+    # would buy nothing here. Conventions, not mechanisms (ADR-0001).
+    #
+    # The wrapper already carries the two fixes the account half needs: an explicit CA bundle (the
+    # plugin's own libcurl does not find NixOS's) and WebKit DMA-BUF off (else the OAuth callback
+    # renders blank). Cloud mode needs no firewall hole; LAN-mode discovery would — the printer's
+    # SSDP replies land on UDP 1990/2021 — and it is left closed, as it is on NixMain.
+    bambu-studio                            # Bambu Lab slicer (unfree, source-built — see above)
     # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
     # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
     # which the stock wrapper scans for share/hunspell — is absent from the session env
@@ -504,6 +524,56 @@
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 
+  # --- Claude Code: pinned ahead of nixpkgs, NixMain's mechanism re-derived --
+  # nixpkgs ships whatever claude-code was current when its tree was last bumped, the store is
+  # read-only and the wrapper sets DISABLE_AUTOUPDATER — so the version on this machine is exactly
+  # the version in flake.lock, and it moves only when Renovate bumps nixpkgs (ADR-0015): weeks of
+  # Anthropic releases at a time (26.05 sat at 2.1.223 when this landed; npm was already at 2.1.278).
+  # NixMain has the same problem and answered it in zaneyos `modules/core/overlays.nix`: keep the
+  # nixpkgs wrapper — the auto-patchelf, the alsa-lib LD_LIBRARY_PATH, the ripgrep/bubblewrap/socat
+  # PATH and the --version install check are the valuable part, none of that changes per release —
+  # and override ONLY `version` + `src`. Same mechanism here, re-derived rather than copied
+  # (ADR-0001), because the one detail that differs decides whether it builds at all:
+  #
+  #   NixMain takes claude-code from nixpkgs-unstable, whose wrapper unzstd's a `claude.zst`;
+  #   this machine has one nixpkgs pin (26.05), whose wrapper `installBin`s the RAW `claude`.
+  #
+  # Anthropic publishes both files for every release, so the rule is only "fetch the file the
+  # wrapper you are overriding expects" — zaneyos learned the other half of it the hard way when
+  # unstable switched under it and the raw binary started failing with "zstd: unsupported format".
+  # If a 26.05 bump ever backports that packaging change, this URL gains `.zst` and the hash is
+  # re-prefetched; the mismatch fails the build, it never installs a silently wrong Claude.
+  #
+  # Renovate maintains this pin, the same way it maintains flake.lock (ADR-0015): a custom regex
+  # manager reads the CLAUDE_CODE_VERSION marker, asks npm for the newest @anthropic-ai/claude-code
+  # and rewrites it — then a post-upgrade task recomputes the digest into the CLAUDE_CODE_SHA256 line
+  # in the SAME commit (.github/scripts/claude-code-hash.mjs; node, not nix, because the command runs
+  # inside Renovate's own container). The hash is SRI rather than NixMain's nix-base32 for exactly
+  # that reason: base64-of-a-sha256 is computable without nix. The marker NAMES stay NixMain's, so the
+  # two-line rewrite `zcli update-claude` performs still fits this file. Bumps ride the Friday-morning
+  # window with the lock bump, so the machine keeps ONE weekly update event; a major is PR-only.
+  #
+  # checks.claude-code in flake.nix is what makes automerging that safe: `nix flake check` BUILDS this
+  # package, so a version bumped without its digest (a failed task, a release with no linux-x64 yet)
+  # fails the PR gate instead of the device — the engine check's bargain (ADR-0018), applied to a pin.
+  # By hand, when Friday is too far away:
+  #   v=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-code/latest | jq -r .version)
+  #   sed -i "s|version = \"[^\"]*\"; # CLAUDE_CODE_VERSION|version = \"$v\"; # CLAUDE_CODE_VERSION|" configuration.nix
+  #   node .github/scripts/claude-code-hash.mjs "$v"
+  # The pin is checked at build time, not on the device: nixpkgs' versionCheckHook runs
+  # `claude --version` and fails the build unless the binary self-reports the version below.
+  nixpkgs.overlays = [
+    (_final: prev: {
+      claude-code = prev.claude-code.overrideAttrs (_old: rec {
+        version = "2.1.278"; # CLAUDE_CODE_VERSION
+        src = prev.fetchurl {
+          url = "https://downloads.claude.ai/claude-code-releases/${version}/linux-x64/claude";
+          hash = "sha256-XEc1k3hE6E+KkzBuhBpbDhIlKQmweHD3ibGQRo2hR6s="; # CLAUDE_CODE_SHA256
+        };
+      });
+    })
+  ];
+
   # --- Claude Code: auto permission mode, declared rather than clicked ------
   # ~/.claude/settings.json is Claude's OWN file — it rewrites it whenever /config changes, and it
   # appends to settings.local.json every time a permission is granted — so Nix cannot own either
@@ -522,7 +592,7 @@
     # sessions. manamesh's working agreements refuse that on purpose — "the repo is the only
     # memory", because a remembered port or subnet outlives the change that moved it — and this
     # machine now runs sessions against that repo (ADR-0022). The key is real in the pinned
-    # claude-code 2.1.223 (it sits in the bundle next to autoMemoryDirectory, checked before
+    # claude-code 2.1.278 (it sits in the bundle next to autoMemoryDirectory, checked before
     # declaring it), and the policy tier is the one place a /config edit cannot undo it.
     autoMemoryEnabled = false;
   };

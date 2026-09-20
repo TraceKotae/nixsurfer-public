@@ -2,6 +2,13 @@
 # WEEKLY (the nix manager + lockFileMaintenance schedule in renovate.json) and opens a PR; Renovate
 # self-merges it once .github/workflows/flake-check.yml is green, then the device's login engine
 # delivers it (ADR-0003). Mirrors manamesh's renovate.yml, simplified to GitHub-hosted only.
+#
+# Since 2026-09-20 it also maintains the claude-code pin in configuration.nix — ADR-0015's producer
+# reaching past flake.lock: renovate.json's custom regex manager bumps the CLAUDE_CODE_VERSION marker
+# from npm, and the post-upgrade command allowlisted below rewrites the digest beside it in the same
+# commit. flake-check BUILDS that pin (checks.claude-code), so the pair is proven before the merge,
+# never on the device. Pin bumps share the lock bump's Friday window; a MAJOR is PR-only.
+#
 # A GitHub App token (not GITHUB_TOKEN) is required so Renovate's PRs actually trigger the flake-check
 # gate (GITHUB_TOKEN-authored PRs don't fire CI). NOTE: GitHub branch protection / platform auto-merge
 # need Pro on a PRIVATE repo, so we rely on Renovate's OWN automerge (it merges via API on a later run
@@ -48,3 +55,10 @@ jobs:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ONBOARDING: "false"
           LOG_LEVEL: info
+          # Post-upgrade commands are blocked unless the ADMIN allowlists them, and allowedCommands is
+          # global-only config — so it lives here and not in renovate.json. Exactly one command, pinned
+          # down to the shape of its argument: the digest rewriter for the claude-code pin (the custom
+          # manager moves the version marker; npm cannot tell us the binary's hash). Renovate compiles
+          # the Handlebars template BEFORE matching it against this list, so the regex sees the real
+          # version string — and anything else the repo config might ask for simply never runs.
+          RENOVATE_ALLOWED_COMMANDS: '["^node \\.github/scripts/claude-code-hash\\.mjs [0-9]+\\.[0-9]+\\.[0-9]+$"]'

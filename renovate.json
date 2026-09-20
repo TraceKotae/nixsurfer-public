@@ -5,7 +5,7 @@
     "config:recommended",
     "helpers:pinGitHubActionDigests"
   ],
-  "enabledManagers": ["nix", "github-actions"],
+  "enabledManagers": ["nix", "github-actions", "custom.regex"],
   "nix": { "enabled": true },
   "lockFileMaintenance": {
     "enabled": true,
@@ -16,10 +16,40 @@
   "labels": ["dependencies"],
   "separateMultipleMajor": true,
   "dependencyDashboard": true,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "claude-code is pinned AHEAD of nixpkgs in configuration.nix (the CLAUDE_CODE_VERSION marker). npm is the version source of truth; the digest beside it is closed by the postUpgradeTask below, because no datasource can tell us the binary's hash.",
+      "managerFilePatterns": ["/^configuration\\.nix$/"],
+      "matchStrings": ["version = \"(?<currentValue>[^\"]+)\"; # CLAUDE_CODE_VERSION"],
+      "depNameTemplate": "@anthropic-ai/claude-code",
+      "datasourceTemplate": "npm",
+      "versioningTemplate": "npm"
+    }
+  ],
   "packageRules": [
     {
       "description": "nixpkgs/nixos-hardware MAJOR bumps are deliberate release migrations (stateVersion, kernel — ADR-0005); open a PR but never automerge.",
       "matchManagers": ["nix"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "claude-code's pin: rewrite the digest in the SAME commit as the version (the command is allowlisted in .github/workflows/renovate.yml — allowedCommands is global-only config), and ride the lock bump's Friday-morning window so the device keeps ONE weekly update event. flake check BUILDS the pin (checks.claude-code), so a version whose digest did not get rewritten fails the gate instead of the device.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["@anthropic-ai/claude-code"],
+      "schedule": ["after 7am and before 1pm on friday"],
+      "commitMessageTopic": "claude-code",
+      "postUpgradeTasks": {
+        "commands": ["node .github/scripts/claude-code-hash.mjs {{{newVersion}}}"],
+        "fileFilters": ["configuration.nix"],
+        "executionMode": "update"
+      }
+    },
+    {
+      "description": "A claude-code MAJOR is a new CLI generation (flags, settings schema, the managed-settings keys this repo declares); open the PR, never automerge it.",
+      "matchManagers": ["custom.regex"],
+      "matchDepNames": ["@anthropic-ai/claude-code"],
       "matchUpdateTypes": ["major"],
       "automerge": false
     }
