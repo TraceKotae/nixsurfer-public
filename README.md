@@ -24,12 +24,13 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 
 | File | Purpose |
 |------|---------|
-| `flake.nix` | Inputs (nixpkgs 26.05, nixos-hardware, disko) + the `nixsurfer` host; stamps `system.configurationRevision`. |
+| `flake.nix` | Inputs (nixpkgs 26.05, nixos-hardware, disko, nix-flatpak) + the `nixsurfer` host; stamps `system.configurationRevision`. |
 | `configuration.nix` | systemd-boot, KDE Plasma 6/Wayland, German keyboard, NetworkManager, **hardened** users/SSH, NetBird, zram. |
 | `hardware-configuration.nix` | Kernel modules, Intel microcode, platform (hand-authored from a live audit). |
 | `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes (no encryption). |
 | `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
 | `modules/credential-store.nix` | The LUKS2 credential store a YubiKey touch opens after login, and `nixsurfer-unlock` (ADR-0022). |
+| `modules/flatpak.nix` | The one Flathub app (the Bambu slicer) and the wiring that keeps Flathub out of activations (ADR-0024). |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`.
@@ -69,9 +70,18 @@ guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock`, opens a PR that **auto-merges once `flake check` is green** (ADR-0015), and the next login
 offers it like any other commit. The login terminal shows a freshness line — `packages N days old …`.
+The same producer keeps `claude-code` pinned ahead of nixpkgs: a custom manager bumps the version marker
+in `configuration.nix`, a post-upgrade task rewrites its digest, and `flake check` builds the pin before
+the PR can merge.
 Since **ADR-0020** the estate cache (manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the
 mesh even a Surface-kernel bump arrives as a signed download instead of an hours-long local compile —
 off-mesh, builds proceed locally exactly as before (the cache is an accelerator, never a dependency).
+
+**Flatpak apps** (today just the Bambu slicer — **ADR-0024**) are declared in `modules/flatpak.nix` but
+delivered by Flathub: `main` decides *which* apps exist, Flathub decides their version. The reconcile
+deliberately never runs inside an activation — an unreachable Flathub would otherwise look like a failed
+activation and roll a good system update back — so a boot timer installs what the repo declares, and the
+engine reconciles and updates right after a successful switch, where a failure can only be a log line.
 
 Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
 boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —

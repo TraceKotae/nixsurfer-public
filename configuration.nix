@@ -483,26 +483,6 @@
     firefox brave                           # browsers
     thunderbird                             # email
     spotify                                 # music
-    # Slicer for the Bambu printer. nixpkgs marks it unfree, and not over branding: Bambu Studio
-    # downloads and dlopens a proprietary networking library at first launch whose source upstream
-    # does not ship (the SFC called that an ongoing AGPLv3 violation), so the whole package inherits
-    # `unfree` — allowUnfree above already covers it. The consequence here is build economy, not
-    # licensing: Hydra never builds unfree, so cache.nixos.org has no binary and this — plus its own
-    # wxwidgets 3.1.7 — is a source build. On the mesh msa2 does it once per bump (ADR-0020); cold
-    # cache or off-mesh this Surface does it, in hours. That is the bargain the Surface kernel
-    # already makes, so decline the login prompt until the cache is warm if the compile is unwelcome.
-    #
-    # NixMain runs this as a Flathub Flatpak instead (zaneyos modules/core/flatpak.nix), and its
-    # reason was NVIDIA — the proprietary GL stack leaves the plate blank, which the nixpkgs build
-    # answers with a Mesa/zink flag (withNvidiaGLWorkaround, default off). Iris Xe has neither
-    # problem, so a second package manager, and a version stream the login engine does not own,
-    # would buy nothing here. Conventions, not mechanisms (ADR-0001).
-    #
-    # The wrapper already carries the two fixes the account half needs: an explicit CA bundle (the
-    # plugin's own libcurl does not find NixOS's) and WebKit DMA-BUF off (else the OAuth callback
-    # renders blank). Cloud mode needs no firewall hole; LAN-mode discovery would — the printer's
-    # SSDP replies land on UDP 1990/2021 — and it is left closed, as it is on NixMain.
-    bambu-studio                            # Bambu Lab slicer (unfree, source-built — see above)
     # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
     # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
     # which the stock wrapper scans for share/hunspell — is absent from the session env

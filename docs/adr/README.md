@@ -40,3 +40,4 @@ never rewrite).
 | [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005) |
 | [0021](0021-distilled-build-ledger.md) | Distil the build feed for the ledger (no raw feed on disk, no nom re-render) | Accepted (amends 0007) |
 | [0022](0022-admin-station-credentials-behind-one-touch.md) | nixsurfer becomes an admin station; one YubiKey touch opens its credentials | Accepted (amends [0006](0006-no-sops-extra-files-bootstrap-two-keys.md), [0010](0010-disk-layout-and-install.md)) |
+| [0024](0024-bambu-studio-from-flathub.md) | Bambu Studio from Flathub — and Flathub kept out of activations | Accepted |

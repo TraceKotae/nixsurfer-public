@@ -45,6 +45,23 @@
         log() { echo "[nixsurfer-update] $*" >&2; }  # human progress on STDERR; STDOUT = tokens (check/prepare) + the build's json feed (apply)
         gen_num() { readlink /nix/var/nix/profiles/system 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo '?'; }
 
+        # Flatpaks are reconciled and updated HERE, after a live activation — never inside one.
+        # nix-flatpak's reconcile unit is deliberately unhooked from default.target
+        # (modules/flatpak.nix, ADR-0024) so an unreachable Flathub can't make switch-to-configuration
+        # exit non-zero, which this script reads as a failed activation and answers with a rollback.
+        # Called AFTER the ledger is written, so a 400 MB Flathub download can neither delay nor
+        # pollute the record of a system update that already succeeded; everything here can only log.
+        # Same division of labour NixMain draws in `zcli update` — install declaratively, update from
+        # the update command — which on this machine is the one attended moment there is (ADR-0003).
+        flatpak_sync() { # $1=buildlog
+          command -v flatpak >/dev/null 2>&1 || return 0
+          log "reconciling and updating Flatpaks…"
+          systemctl start flatpak-managed-install.service >>"$1" 2>&1 \
+            || log "flatpak reconcile failed — continuing (the boot timer retries)"
+          flatpak --system --noninteractive update >>"$1" 2>&1 \
+            || log "flatpak update failed — continuing"
+        }
+
         clone_if_missing() { # $1=dir $2=url $3=ssh-cmd [$4=branch]
           if [ ! -d "$1/.git" ]; then
             log "cloning $2 -> $1"; rm -rf "$1"
@@ -270,6 +287,7 @@
               if NIXOS_INSTALL_BOOTLOADER=0 "$toplevel/bin/switch-to-configuration" switch 2>&1 | tee -a "$buildlog"; then
                 new_gen=$(gen_num)
                 write_ledger "updated_$old_gen->$new_gen" "$old_gen->$new_gen" "$buildlog"
+                flatpak_sync "$buildlog"
                 log "Done."; exit 0
               else
                 log "ACTIVATION FAILED — rolling back to the previous generation…"

@@ -11,9 +11,15 @@
 
     disko.url = "github:nix-community/disko";
     disko.inputs.nixpkgs.follows = "nixpkgs";
+
+    # Declarative Flatpak (ADR-0024): which Flathub apps this machine has is a list in
+    # modules/flatpak.nix, not something someone clicked once. A pure module flake with no inputs of
+    # its own — nothing to `follows`, no second nixpkgs in the lock. `?ref=latest` is upstream's own
+    # release branch (the ref NixMain tracks); Renovate's nix manager bumps it with everything else.
+    nix-flatpak.url = "github:gmodena/nix-flatpak?ref=latest";
   };
 
-  outputs = { self, nixpkgs, nixos-hardware, disko, ... }: let
+  outputs = { self, nixpkgs, nixos-hardware, disko, nix-flatpak, ... }: let
     enginePkgs = import ./modules/engine-package.nix;
   in {
     nixosConfigurations.nixsurfer = nixpkgs.lib.nixosSystem {
@@ -49,6 +55,11 @@
         # /etc/xdg/dolphinrc disables KIO's file-reading built-ins so the mount is never downloaded.
         # See ADR-0014.
         ./modules/nextcloud-filemanager.nix
+
+        # Declarative Flatpak: the Flathub apps this machine installs (today: the Bambu slicer), and
+        # the wiring that keeps a Flathub outage from failing an activation (ADR-0024).
+        nix-flatpak.nixosModules.nix-flatpak
+        ./modules/flatpak.nix
 
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.
