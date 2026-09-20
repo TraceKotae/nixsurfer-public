@@ -477,6 +477,27 @@
     maliit-keyboard kdePackages.qtsensors   # Plasma touch helpers (OSK + accel for auto-rotate)
   ];
 
+  # --- Claude Code: auto permission mode, declared rather than clicked ------
+  # ~/.claude/settings.json is Claude's OWN file — it rewrites it whenever /config changes, and it
+  # appends to settings.local.json every time a permission is granted — so Nix cannot own either
+  # without the two fighting over the same path. /etc/claude-code/managed-settings.json is the
+  # policy-tier file Claude only ever READS, which makes it the one place this repo can state how
+  # Claude behaves and have it survive. Being the policy tier also means user and project settings
+  # cannot override it: fine for a single-user tablet, but there is no per-project opt-out.
+  #
+  # "auto" is not a blanket bypass (that is bypassPermissions) — it routes each tool call through a
+  # classifier and still stops for destructive or security-sensitive ones. It replaces the pile of
+  # hand-approved rules that otherwise accretes in settings.local.json one prompt at a time.
+  environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
+    permissions.defaultMode = "auto";
+    skipAutoPermissionPrompt = true; # skip the one-time auto-mode opt-in dialog
+  };
+
+  # Session resuming has no settings key — it is CLI-only (`--continue` takes the most recent
+  # conversation in the current directory, `--resume` opens a picker). Deliberately a separate
+  # alias rather than a wrapper around `claude` itself, so starting a fresh session stays easy.
+  environment.shellAliases.ccr = "claude --continue";
+
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
   system.stateVersion = "26.05";
 }
