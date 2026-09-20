@@ -194,6 +194,18 @@
   hardware.graphics.enable = true;   # Intel Iris Xe (i915)
   hardware.sensor.iio.enable = true; # accelerometer/gyro -> screen auto-rotation (tablet)
 
+  # Bluetooth: the AX201's other half. Kernel-side this already worked unaided — the Wi-Fi half is
+  # the PCI CNVi at 00:14.3 (iwlwifi), while the Bluetooth companion is a USB device (8087:0026)
+  # claimed by btusb, with intel/ibt-19-0-4.sfi loaded from the redistributable firmware enabled
+  # above. hci0 has existed since day one. What was missing is userspace: with no BlueZ there is no
+  # bluetoothd at all, so nothing could ever pair. Plasma's applet (bluedevil) ships with plasma6
+  # and PipeWire (below) already carries the A2DP/HFP sinks, so this one switch finishes the job.
+  # NOTE: a controller left soft-blocked in rfkill stays blocked — powerOnBoot only sets BlueZ's
+  # Policy.AutoEnable, it does not clear a kernel block. Run `rfkill unblock bluetooth` once after
+  # the first switch; systemd-rfkill then persists the unblocked state across reboots.
+  hardware.bluetooth.enable = true;
+  hardware.bluetooth.powerOnBoot = true;
+
   # Suspend/resume (s2idle): the Pro 7+ (Tiger Lake) hangs with a black screen on resume — this
   # panel's PSR2 path is implicated (kernel logs "Selective fetch area calculation failed in pipe
   # A"). Disabling Panel Self Refresh is the standard, low-risk fix for black-screen-on-resume.
