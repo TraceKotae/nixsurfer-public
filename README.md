@@ -13,6 +13,11 @@ template, and the two repos may diverge (standalone per ADR-0002). The **decisio
 [`docs/adr/`](docs/adr/)** (start at the [index](docs/adr/README.md)); this README is the
 operational summary.
 
+Since 2026-09-20 it is **also Daniel's second admin station** — the Linux seat for estate
+work while NixMain is booted into Windows. That promotion changes two of this repo's
+premises and is recorded in
+[ADR-0022](docs/adr/0022-admin-station-credentials-behind-one-touch.md).
+
 Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 
 ## Files
@@ -31,6 +36,11 @@ Disk: single 128 GB NVMe → 1 GiB FAT32 ESP (`/boot`) + btrfs subvolumes `@`→
 `@nix`→`/nix`, `@log`→`/var/log` (zstd). No swap partition (zram). **No at-rest encryption** —
 deliberate (ADR-0010): service-consumer laptops with no persistent data, where a boot
 passphrase is a usability/lockout burden.
+That call stands; its reason no longer does. An admin station holds credentials worth
+protecting (ADR-0022), so the disk stays unencrypted and the things that open the estate —
+`~/.ssh`, glab's tokens, the mesh identity and the Nextcloud app passwords — move into a
+LUKS2 file that one YubiKey touch opens after login, bind-mounted in place over the paths
+programs already use. Until that store lands they sit on the plain disk.
 
 ## How updates work (day-2)
 

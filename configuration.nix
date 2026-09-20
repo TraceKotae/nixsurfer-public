@@ -251,6 +251,21 @@
   services.openssh.settings.PasswordAuthentication = false; # key-only (ADR-0006)
   services.openssh.settings.PermitRootLogin = "prohibit-password"; # root via key only
 
+  # --- Admin station: the YubiKey carries the credentials (ADR-0022) --------
+  # This machine now edits manamesh's sops secrets and merges to its forge. It is deliberately
+  # NOT a sops recipient and holds no admin key of its own: every estate credential lives on the
+  # YubiKey Daniel carries, so the unencrypted disk (ADR-0010) still opens nothing by itself.
+  #
+  # pcscd is the PC/SC daemon age-plugin-yubikey talks to for the PIV slots holding the age
+  # identities (manamesh ADR-0009). Without it `sops -d` fails with a plugin error instead of
+  # waiting for a touch, so it is the one system-level switch the secret path needs.
+  #
+  # FIDO2 (the ed25519-sk SSH key) does NOT ride pcscd — it speaks hidraw, which systemd's own
+  # uaccess rules already hand to the logged-in console user. Verified on-device 2026-09-20: the
+  # key enumerates as /dev/hidraw7 carrying an ACL (crw-rw----+), so no udev package is needed
+  # and none is added here.
+  services.pcscd.enable = true;
+
   # --- Mesh: NetBird friend-peer agent (ADR-0008) ---------------------------
   # Identity, policies and setup keys are owned in manamesh's Terraform; this host only runs
   # the agent. Enrollment uses a one-time setup key staged at install (--extra-files); it
@@ -451,6 +466,7 @@
   # picks up native KDE theming + file dialogs under Plasma (the GTK build wouldn't).
   environment.systemPackages = with pkgs; [
     glab vim wget curl htop                 # CLI seeds (glab = GitLab CLI; git + git-lfs come from programs.git above)
+    sops age age-plugin-yubikey yubikey-manager # admin station (ADR-0022): estate secrets, opened by the YubiKey
     claude-code                             # Anthropic's agentic CLI (nixpkgs-pinned; read-only store = no self-update, so it trails npm latest by ~weeks and advances via flake bumps)
     gitkraken                               # Git GUI client (unfree, Electron)
     firefox brave                           # browsers
@@ -491,6 +507,13 @@
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
     permissions.defaultMode = "auto";
     skipAutoPermissionPrompt = true; # skip the one-time auto-mode opt-in dialog
+    # Auto-memory writes facts into a per-project store the agent reads back as truth in later
+    # sessions. manamesh's working agreements refuse that on purpose — "the repo is the only
+    # memory", because a remembered port or subnet outlives the change that moved it — and this
+    # machine now runs sessions against that repo (ADR-0022). The key is real in the pinned
+    # claude-code 2.1.223 (it sits in the bundle next to autoMemoryDirectory, checked before
+    # declaring it), and the policy tier is the one place a /config edit cannot undo it.
+    autoMemoryEnabled = false;
   };
 
   # Session resuming has no settings key — it is CLI-only (`--continue` takes the most recent

@@ -24,11 +24,11 @@ never rewrite).
 | [0003](0003-login-triggered-local-update-engine.md) | Login-triggered, consented, local update engine | Proposed |
 | [0004](0004-switch-boot-rollback-model.md) | switch-vs-boot + rollback model | Proposed |
 | [0005](0005-build-locally-pin-surface-kernel.md) | Build locally on cache.nixos.org; pin the Surface kernel | Proposed (amended by [0020](0020-consume-estate-nix-cache.md)) |
-| [0006](0006-no-sops-extra-files-bootstrap-two-keys.md) | No sops; install-time `--extra-files` bootstrap; two scoped keys | Proposed |
+| [0006](0006-no-sops-extra-files-bootstrap-two-keys.md) | No sops; install-time `--extra-files` bootstrap; two scoped keys | Proposed (amended by [0022](0022-admin-station-credentials-behind-one-touch.md)) |
 | [0007](0007-fleet-update-ledger.md) | Fleet update ledger (shared `fleet-logs` repo) | Proposed |
 | [0008](0008-netbird-friend-peer-agent.md) | NetBird friend-peer agent (identity owned in manamesh) | Proposed |
 | [0009](0009-surface-pro-7-hardware.md) | Surface Pro 7+ hardware enablement | Proposed |
-| [0010](0010-disk-layout-and-install.md) | Disk layout & install (disko + nixos-anywhere, no encryption) | Proposed |
+| [0010](0010-disk-layout-and-install.md) | Disk layout & install (disko + nixos-anywhere, no encryption) | Proposed (amended by [0022](0022-admin-station-credentials-behind-one-touch.md)) |
 | [0011](0011-desktop-and-locale.md) | Desktop & locale: GNOME/Wayland, German, zram | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
 | [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |
 | [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
@@ -39,3 +39,4 @@ never rewrite).
 | [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |
 | [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005) |
 | [0021](0021-distilled-build-ledger.md) | Distil the build feed for the ledger (no raw feed on disk, no nom re-render) | Accepted (amends 0007) |
+| [0022](0022-admin-station-credentials-behind-one-touch.md) | nixsurfer becomes an admin station; one YubiKey touch opens its credentials | Proposed (amends [0006](0006-no-sops-extra-files-bootstrap-two-keys.md), [0010](0010-disk-layout-and-install.md)) |
