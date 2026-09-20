@@ -36,6 +36,11 @@
         # The login-triggered local update engine (ADR-0003/0004/0007).
         ./modules/update-engine.nix
 
+        # The credential store: one LUKS2 file a YubiKey touch opens after login, bind-mounted
+        # in place over ~/.ssh, glab's tokens and the mesh identity. Takes NetBird off boot.
+        # See ADR-0022.
+        ./modules/credential-store.nix
+
         # On-demand Nextcloud mount (rclone VFS) for the fleet user.
         ./modules/nextcloud-mount.nix
 

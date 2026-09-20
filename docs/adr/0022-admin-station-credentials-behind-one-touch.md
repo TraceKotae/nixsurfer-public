@@ -1,6 +1,6 @@
 # 22. nixsurfer becomes an admin station; one YubiKey touch opens its credentials
 
-- Status: Proposed
+- Status: Accepted
 - Date: 2026-09-20
 - Deciders: Daniel
 - Amends: ADR-0006 (its "the laptop decrypts nothing" premise), ADR-0010 (its "holds
@@ -52,10 +52,14 @@ ports even though the reason does not.
 3. **One credential store, opened by a touch** — zaneyos ADR-0006's mechanism, re-derived
    rather than copied (ADR-0001). A LUKS2 file at `/var/lib/nixsurfer-store.img`, enrolled
    to **both** YubiKeys' FIDO2 side with user-presence, opened after
-   login by `nixsurfer-unlock` and bind-mounted **in place** over `~/.ssh`,
-   `~/.config/glab-cli`, `/var/lib/netbird-mesh` and the Nextcloud app passwords under
-   `/etc/nixsurfer`. Every plain-disk mountpoint is an empty, immutable directory
-   (`chattr +i`, root 0755), so a program writing there while the store is closed fails
+   login by `nixsurfer-unlock` and bind-mounted **in place** over three directories —
+   `~/.ssh`, `~/.config/glab-cli` and `/var/lib/netbird-mesh`. The Nextcloud app password is
+   not bound: `/etc/nixsurfer` also holds `daniel-pw`, the hash PAM reads AT login, and the
+   update engine's deploy keys — both needed before the store can open — so the password
+   moved INTO the store and the account points at it there, the way NixMain did it.
+   Every plain-disk mountpoint is an empty, immutable directory (`chattr +i`, root 0755 —
+   0755 because `nixsurfer-unlock` runs as `daniel` and refuses a mountpoint it cannot
+   list), so a program writing there while the store is closed fails
    instead of leaving a credential on the plain disk. The recovery key lives only in
    manamesh as `secrets/nixsurfer-store.yaml`, readable by both YubiKeys and the
    break-glass paper.
@@ -78,7 +82,11 @@ ports even though the reason does not.
 6. **`/tmp` is a tmpfs**, and `tmp.mount` is wanted by `local-fs.target`. Without that
    second line NixOS never pulls /tmp in early — upstream's `local-fs.target.wants` link
    is dropped — and sops edits and agent sessions land on the plain disk underneath
-   (zaneyos ADR-0006's measured trap).
+   (zaneyos ADR-0006's measured trap — re-measured here 2026-09-20: without the line,
+   `local-fs.target.wants/` builds empty). Nix's build scratch does NOT follow: with the
+   store closed there is no mesh and so no estate cache (ADR-0020), and the Surface kernel
+   compiles locally (ADR-0005) — a 3.8 GiB tmpfs is the wrong place for it, so
+   `nix.settings.build-dir = "/var/tmp"`. Build scratch is not a credential.
 
 7. **sshd answers only on the mesh, and only to keys:** `openFirewall = false` with :22
    opened on `wt0` alone, and `KbdInteractiveAuthentication = false`, which the five

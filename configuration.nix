@@ -249,7 +249,16 @@
   # --- Remote access (reach the tablet over Wi-Fi / the mesh after install) --
   services.openssh.enable = true;
   services.openssh.settings.PasswordAuthentication = false; # key-only (ADR-0006)
+  services.openssh.settings.KbdInteractiveAuthentication = false; # the only other way in; the estate boxes set it too
   services.openssh.settings.PermitRootLogin = "prohibit-password"; # root via key only
+
+  # Mesh only (ADR-0022 §7): an admin station must not answer :22 on whatever Wi-Fi it is on.
+  # openFirewall would open the port on EVERY interface, so it is off and the mesh interface
+  # alone gets it — which also means no inbound SSH until the credential store opens.
+  # ⚠ This ends ADR-0010's LAN nixos-anywhere reinstall path: reinstall comes over the mesh,
+  # or from a live USB with the disk in hand.
+  services.openssh.openFirewall = false;
+  networking.firewall.interfaces.${config.services.netbird.clients.mesh.interface}.allowedTCPPorts = [ 22 ];
 
   # --- Admin station: the YubiKey carries the credentials (ADR-0022) --------
   # This machine now edits manamesh's sops secrets and merges to its forge. It is deliberately
@@ -285,7 +294,7 @@
   services.netbird.clients.mesh = {
     port = 51820;
     interface = "wt0";
-    autoStart = true;
+    autoStart = true;        # connects when started — the store takes it off BOOT (credential-store.nix, ADR-0022)
     hardened = false;        # service-consumer laptop: allow mesh split-DNS resolution
     openFirewall = true;     # inbound UDP for P2P hole-punching
     login = {
@@ -343,7 +352,9 @@
     enable = true;
     accounts.Nextcloud = {
       username = "daniel";
-      passwordFile = "/etc/nixsurfer/nextcloud-app-pw"; # preserve the already-staged secret path
+      # In the credential store, not on the plain disk (ADR-0022) — the path is read from the
+      # store module so it is spelled once. The old staged file was removed when it moved.
+      passwordFile = "${config.nixsurfer.credentialStore.mountPoint}/nextcloud/app-pw";
     };
   };
 

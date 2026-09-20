@@ -37,11 +37,25 @@ let
   };
   inherit (engine) nixsurfer-update nixsurfer-update-priv;
 
+  # What the login terminal runs: cfg.preLaunch first when one is set (the credential store's
+  # unlock, ADR-0022 — the store has to open before anything asks for a token), then the
+  # orchestrator. The pre-command's exit code never stops the update run, but a REFUSAL is said
+  # out loud: a bare `|| true` would turn "refused to open over a dirty mountpoint" into silence.
+  loginSession = pkgs.writeShellScript "nixsurfer-login-session" ''
+    ${lib.optionalString (cfg.preLaunch != null) ''
+      rc=0; ${cfg.preLaunch} || rc=$?
+      if [ "$rc" = 1 ]; then
+        printf '\n  ⚠ the pre-launch step REFUSED (exit 1) — read the panel above before continuing.\n\n'
+      fi
+    ''}
+    exec ${nixsurfer-update}/bin/nixsurfer-update
+  '';
+
   # Autostart launcher: wait for the Plasma session to settle, then open the fullscreen terminal
-  # running the orchestrator (which closes itself when done).
+  # running the login session (which closes itself when done).
   loginLauncher = pkgs.writeShellScript "nixsurfer-update-login" ''
     sleep ${toString cfg.launchDelaySeconds}
-    exec ${cfg.terminal} ${nixsurfer-update}/bin/nixsurfer-update
+    exec ${cfg.terminal} ${loginSession}
   '';
 
 in {
@@ -91,6 +105,16 @@ in {
       description = ''
         Seconds to wait before opening the update window, so the Plasma session finishes its
         login transition first — otherwise the window can open before the desktop is ready.
+      '';
+    };
+    preLaunch = lib.mkOption {
+      type = lib.types.nullOr lib.types.str; default = null;
+      description = ''
+        Command run in the login terminal BEFORE the orchestrator. Not an engine setting — the
+        engine never sees it — so it takes effect at the switch that sets it. Used by
+        modules/credential-store.nix for nixsurfer-unlock (ADR-0022): the store has to open
+        before anything asks for a token. Its exit code never stops the update run; a refusal
+        (exit 1) is called out instead of swallowed.
       '';
     };
   };

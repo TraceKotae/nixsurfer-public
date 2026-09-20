@@ -29,6 +29,7 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 | `hardware-configuration.nix` | Kernel modules, Intel microcode, platform (hand-authored from a live audit). |
 | `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes (no encryption). |
 | `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
+| `modules/credential-store.nix` | The LUKS2 credential store a YubiKey touch opens after login, and `nixsurfer-unlock` (ADR-0022). |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`.
@@ -40,7 +41,11 @@ That call stands; its reason no longer does. An admin station holds credentials 
 protecting (ADR-0022), so the disk stays unencrypted and the things that open the estate —
 `~/.ssh`, glab's tokens, the mesh identity and the Nextcloud app passwords — move into a
 LUKS2 file that one YubiKey touch opens after login, bind-mounted in place over the paths
-programs already use. Until that store lands they sit on the plain disk.
+programs already use — and nothing on the disk opens a box or a secret without it
+(`modules/credential-store.nix`). No key plugged in means no mesh, no `~/.ssh` and no forge
+token; `nixsurfer-unlock` runs first in the login terminal and opens all of them with one
+touch. The store closes when the machine reboots. Its recovery key lives only in manamesh
+(`secrets/nixsurfer-store.yaml`); losing both YubiKeys is that repo's break-glass problem.
 
 ## How updates work (day-2)
 
@@ -76,6 +81,11 @@ ADR-0012).
 
 > **This wipes the Surface's only disk.** nixsurfer holds no persistent data (ADR-0010), so
 > the wipe is intended; it still needs an explicit go.
+
+> **Since ADR-0022, :22 answers on the mesh only** — so this no longer reaches a *running*
+> nixsurfer over the LAN. It still works against an installer ISO or live USB, whose own
+> sshd is open; a reinstall of the running machine goes over the mesh (after a touch) or
+> from a live USB with the disk in hand.
 
 Driven over a USB-C Ethernet dongle on the LAN (Wi-Fi-only would drop mid-copy). First stage
 the **install-time inputs** into `./extra-files/` (git-ignored; never committed — ADR-0006):
