@@ -86,7 +86,13 @@ ports even though the reason does not.
    `local-fs.target.wants/` builds empty). Nix's build scratch does NOT follow: with the
    store closed there is no mesh and so no estate cache (ADR-0020), and the Surface kernel
    compiles locally (ADR-0005) — a 3.8 GiB tmpfs is the wrong place for it, so
-   `nix.settings.build-dir = "/var/tmp"`. Build scratch is not a credential.
+   `nix.settings.build-dir = "/var/lib/nix-build"`, created by a tmpfiles rule. Build scratch
+   is not a credential. ⚠ The obvious value, `/var/tmp`, is wrong and the first cut used it:
+   an explicitly-set build-dir is validated and the check walks ANCESTORS, so `/var/tmp`
+   (1777) and every path under it are refused, breaking every build that has to run a
+   builder. It must also live in `nix.conf` rather than as TMPDIR on the daemon, because
+   root bypasses the daemon and builds in-process — and root is who the update engine
+   builds as. Measured 2026-09-20, one variable at a time.
 
 7. **sshd answers only on the mesh, and only to keys:** `openFirewall = false` with :22
    opened on `wt0` alone, and `KbdInteractiveAuthentication = false`, which the five

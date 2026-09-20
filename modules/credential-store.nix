@@ -162,11 +162,20 @@ in
     boot.tmp.useTmpfs = true;
     systemd.units."tmp.mount".wantedBy = [ "local-fs.target" ];
 
-    # …but nix build scratch must NOT follow it onto a 3.8 GiB tmpfs: with the store closed there is
-    # no mesh, so no estate nix cache (ADR-0020), and the Surface kernel compiles locally (ADR-0005).
-    # Build scratch is not a credential — it belongs on the disk.
-    nix.settings.build-dir = "/var/tmp";
-
+    # …but nix build scratch must NOT follow it onto a 3.8 GiB tmpfs: with the store closed there
+    # is no mesh, so no estate nix cache (ADR-0020), and the Surface kernel compiles locally
+    # (ADR-0005). Build scratch is not a credential — it belongs on the disk.
+    #
+    # ⚠ NOT /var/tmp itself. An explicitly-set build-dir is validated, and the check walks
+    # ANCESTORS: /var/tmp is 1777, so /var/tmp AND everything under it are refused with
+    # `Path "/var/tmp" is world-writable or a symlink`. The first cut set /var/tmp here and
+    # broke every build that had to run a builder, on both the daemon and root's in-process
+    # store. Measured 2026-09-20, holding one variable at a time: /var/tmp at 0755 builds,
+    # at 1777 does not; /var/tmp/nix-build is refused naming its parent; /var/lib/nix-build
+    # works. It has to live in nix.conf (not TMPDIR on the daemon) because root bypasses the
+    # daemon entirely — and root is who the update engine builds as.
+    systemd.tmpfiles.rules = [ "d /var/lib/nix-build 0755 root root - -" ];
+    nix.settings.build-dir = "/var/lib/nix-build";
     # nixsurfer-unlock runs first in the login terminal (modules/update-engine.nix preLaunch).
     environment.systemPackages = [ unlock ];
     nixsurfer.updateEngine.preLaunch = "${unlock}/bin/nixsurfer-unlock";

@@ -39,4 +39,4 @@ never rewrite).
 | [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |
 | [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005) |
 | [0021](0021-distilled-build-ledger.md) | Distil the build feed for the ledger (no raw feed on disk, no nom re-render) | Accepted (amends 0007) |
-| [0022](0022-admin-station-credentials-behind-one-touch.md) | nixsurfer becomes an admin station; one YubiKey touch opens its credentials | Proposed (amends [0006](0006-no-sops-extra-files-bootstrap-two-keys.md), [0010](0010-disk-layout-and-install.md)) |
+| [0022](0022-admin-station-credentials-behind-one-touch.md) | nixsurfer becomes an admin station; one YubiKey touch opens its credentials | Accepted (amends [0006](0006-no-sops-extra-files-bootstrap-two-keys.md), [0010](0010-disk-layout-and-install.md)) |

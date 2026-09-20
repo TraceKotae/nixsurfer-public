@@ -24,6 +24,7 @@ import argparse
 import os
 import subprocess
 import sys
+import time
 
 from rich import box
 from rich.align import Align
@@ -112,6 +113,10 @@ def check_mountpoints() -> tuple[list[str], list[str]]:
 
 def open_store() -> bool:
     console.print(box_panel("Touch your YubiKey when it blinks.", "touch", ACCENT))
+    # journalctl --since reads THIS box's timezone, and so does strftime — same clock.
+    # Scoping to the attempt matters: `-b` alone shows the whole boot, so a unit that did
+    # NOT re-run hands back its predecessor's tidy success while we report a failure.
+    since = time.strftime("%Y-%m-%d %H:%M:%S")
     argv = ["systemctl", "start", TARGET]
     if sys.stdout.isatty():
         with console.status("[cyan]opening the store…", spinner="dots"):
@@ -120,9 +125,14 @@ def open_store() -> bool:
         rc, out = run(argv, timeout=OPEN_TIMEOUT)
     if rc == 0 and is_open():
         return True
-    # the witness is the unlock unit's own journal for this boot
-    _, journal = run(["journalctl", "-b", "-u", CRYPT_UNIT, "-n", "6", "--no-pager", "-o", "cat"],
-                     timeout=10)
+    # the witness is the unlock unit's own journal, scoped to THIS attempt
+    _, journal = run(["journalctl", "-b", "--since", since, "-u", CRYPT_UNIT,
+                      "-n", "6", "--no-pager", "-o", "cat"], timeout=10)
+    if not journal.strip():
+        journal = ("the unlock unit logged nothing since this attempt, so systemd did not re-run\n"
+                   "it. That is what a volume detached behind systemd's back looks like: the\n"
+                   "unit is RemainAfterExit and still reads active while /dev/mapper is empty.\n"
+                   f"Resync it with: systemctl stop {CRYPT_UNIT}")
     console.print(box_panel(f"{out.strip()}\n{journal.strip()}".strip(),
                             f"could not open the store (exit {rc})", "red"))
     return False
