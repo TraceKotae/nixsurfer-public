@@ -10,6 +10,8 @@
 #                              engine via --resume-apply), a live build view (progress bar +
 #                              download/compile stats parsed from the internal-json feed on the
 #                              wrapper's stdout), and a sleep-to-close (no blocking `read`).
+#                              `-y` moves the consent from the prompt to the command line, for a run
+#                              with no terminal (SSH, an agent); the login autostart never passes it.
 #                              Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
 #   • nixsurfer-update-priv  — ROOT wrapper (sudo NOPASSWD), verbs check|prepare|apply|reboot,
 #                              doing every privileged step: the git pull with the read-only deploy

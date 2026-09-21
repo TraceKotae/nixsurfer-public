@@ -10,11 +10,19 @@ read-only deploy key, the engine staging/hand-over, the sleep-inhibited build/ac
 rollback, the fleet-logs ledger — runs in the root wrapper `nixsurfer-update-priv`,
 invoked passwordlessly via sudo. (ADR-0003/0004/0018.)
 
+`-y` / `--yes` gives the consent on the command line instead of at the prompt, so a run needs
+no terminal and no keypress — an SSH session, or an agent reading the output. It grants
+nothing new; what it adds to that path is
+the self-bump and a readable result. It never reboots: a staged kernel is reported, because a
+reboot ends the caller before it can read the outcome. The login terminal never passes it —
+consent there is still the prompt (ADR-0003).
+
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
 """
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import os
@@ -38,7 +46,6 @@ from rich.table import Table
 from rich.text import Text
 
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
-RESUME_APPLY = "--resume-apply" in sys.argv[1:]  # set when a bumped engine exec'd us mid-run (ADR-0018)
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 RENOVATE_WEEKDAY = 4  # Fri — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
@@ -123,18 +130,29 @@ def priv(*args: str, capture: bool = True):
     return p.returncode, p.stdout, p.stderr
 
 
+def line_confirm(question: str, default: bool) -> bool:
+    """The line-prompt fallback. A stdin at EOF answers NO, never the default: nobody is there
+    to consent (ADR-0003), and the EOFError it used to die on said less. -y is how a caller
+    without a terminal says yes."""
+    try:
+        return Confirm.ask(question, default=default, console=console)
+    except EOFError:
+        console.print("no — nothing on stdin to answer with (-y consents up front)", style="yellow")
+        return False
+
+
 def confirm(question: str, default: bool = True) -> bool:
     """Single-keypress y/n — no Enter needed (Enter still accepts the default). Falls back to a
     line prompt when stdin isn't a tty (smoke tests, pipes)."""
     if not console.is_terminal or not sys.stdin.isatty():
-        return Confirm.ask(question, default=default, console=console)
+        return line_confirm(question, default)
     hint = "[Y/n]" if default else "[y/N]"
     console.print(f"{question} {hint} ", end="", markup=False)
     fd = sys.stdin.fileno()
     try:
         old = termios.tcgetattr(fd)
     except termios.error:
-        return Confirm.ask(question, default=default, console=console)
+        return line_confirm(question, default)
     try:
         tty.setcbreak(fd)
         while True:
@@ -244,12 +262,13 @@ def reap_trash() -> None:
                       "nextcloud", "cyan"))
 
 
-def engine_bump() -> None:
+def engine_bump(yes: bool) -> None:
     """Self-update, stage 1 (UI half; ADR-0018). Ask root to `prepare`: when the engine
     files changed in the pulled commit, it builds JUST the engine and stages it; we then
     exec into the staged UI with --resume-apply so THIS run continues under the new code
     (the root half swaps itself at apply step-0). Every failure path falls through to the
-    current engine — the full system build renders the real verdict either way."""
+    current engine — the full system build renders the real verdict either way. --yes
+    rides along, so the relaunched UI never stops at a prompt this run already answered."""
     spin = Spinner("dots", style="cyan")
     with Live(row_panel(spin, "preparing the update engine… (a changed engine builds first — a few minutes)",
                         "nixsurfer", "cyan"),
@@ -268,7 +287,7 @@ def engine_bump() -> None:
     console.print(box("the update engine itself changed — relaunching into the new version…",
                       "nixsurfer", "cyan"))
     try:
-        os.execv(exe, [exe, "--resume-apply"])
+        os.execv(exe, [exe, "--resume-apply", *(["--yes"] if yes else [])])
     except OSError as exc:
         console.print(Text(f"  engine relaunch failed ({exc}) — continuing with the current engine", style="dim"))
 
@@ -487,7 +506,7 @@ def apply_update() -> int:
     return rc
 
 
-def run_apply() -> None:
+def run_apply(yes: bool) -> None:
     """Post-consent installation + result handling — shared by the normal flow and by
     --resume-apply relaunches from a bumped engine (ADR-0018)."""
     console.print("  [dim]sleep stays blocked while the update runs — keep it plugged in, feel free to walk away[/]")
@@ -500,7 +519,9 @@ def run_apply() -> None:
         bye(0)
     if rc == 2:
         console.print(box("[bold]a new kernel was staged[/] — a reboot is needed to load it", "nixsurfer", "cyan"))
-        if confirm("  Reboot now?", default=True):
+        # -y consented to the install, not to a reboot: rebooting ends whoever invoked us (an SSH
+        # session, an agent) before they can read how it went, so that step stays a person's.
+        if not yes and confirm("  Reboot now?", default=True):
             priv("reboot", capture=False)
         else:
             console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
@@ -512,14 +533,31 @@ def run_apply() -> None:
 
 
 # ── main ──────────────────────────────────────────────────────────────────────
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="nixsurfer-update",
+                                 description="Check for and install nixsurfer's system update (ADR-0003).")
+    ap.add_argument("-y", "--yes", action="store_true",
+                    help="consent up front: install an available update without asking, so no terminal "
+                         "is needed. Never reboots — a staged kernel is reported and the reboot stays yours.")
+    ap.add_argument("--resume-apply", action="store_true", help=argparse.SUPPRESS)  # the self-bump relaunch
+    args, unknown = ap.parse_known_args(argv)
+    # The relaunch argv is a cross-version interface, like the wrapper's exit codes (ADR-0018):
+    # an older or newer engine execs this one, so a flag it doesn't know must not kill an install
+    # the user already consented to. Typed by a person, an unknown flag is still an error.
+    if unknown and not args.resume_apply:
+        ap.error(f"unrecognized arguments: {' '.join(unknown)}")
+    return args
+
+
 def main() -> None:
+    args = parse_args(sys.argv[1:])
     console.print(box(Text.from_markup("[bold]nixsurfer[/] · system update"), "·", "magenta"))
 
-    if RESUME_APPLY:
+    if args.resume_apply:
         # We are the freshly staged engine, exec'd mid-run by our predecessor (ADR-0018):
         # settle/network/check/consent already happened — continue straight with the install.
         console.print(box("[bold]update engine refreshed[/] — continuing the installation", "nixsurfer", "cyan"))
-        run_apply()
+        run_apply(args.yes)
         return
 
     fl = freshness_line()
@@ -548,12 +586,14 @@ def main() -> None:
 
     # status == "update"
     console.print(box(f"update available   [bold]{short}[/]\n[dim]{subject}[/]", "nixsurfer", "yellow"))
-    if not confirm("  Install now?", default=True):
+    if args.yes:
+        console.print("  Install now? [bold cyan]yes[/] [dim](-y)[/]")
+    elif not confirm("  Install now?", default=True):
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
         bye(0)
 
-    engine_bump()  # may exec into a newer engine, which resumes right above (ADR-0018)
-    run_apply()
+    engine_bump(args.yes)  # may exec into a newer engine, which resumes right above (ADR-0018)
+    run_apply(args.yes)
 
 
 if __name__ == "__main__":

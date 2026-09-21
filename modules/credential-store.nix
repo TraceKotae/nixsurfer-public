@@ -1,8 +1,8 @@
 # modules/credential-store.nix — nixsurfer's credentials behind one YubiKey touch (ADR-0022).
 #
 # The disk is not encrypted (ADR-0010) and the tablet travels in a bag, so everything on it that
-# opens the estate — the admin SSH key, glab's two forge tokens, the mesh identity and the
-# Nextcloud app password — lives in ONE LUKS2 file, opened with a FIDO2 touch after login and
+# opens the estate — the admin SSH key, glab's two forge tokens, gh's GitHub token, the mesh
+# identity and the Nextcloud app password — lives in ONE LUKS2 file, opened with a FIDO2 touch after login and
 # mounted IN PLACE over the directories programs already use. Nothing opens it at boot:
 # `nixsurfer-unlock` runs first in the login terminal, ahead of the update engine.
 #
@@ -25,7 +25,11 @@
 # forever. Measured 2026-09-20 against the pre-move /var/lib/netbird-mesh, which is 0700.
 #
 # ⚠ A LIVE switch restarts a CHANGED mount unit, and starting one pulls the unlock in (a touch).
-# New entries are left alone — `noauto` keeps them off local-fs.target.
+# A NEW bind is left alone only while the store is CLOSED — `noauto` keeps it off local-fs.target.
+# With the store OPEN, every switch re-starts nixsurfer-store.target (switch-to-configuration
+# starts each active target), and that mounts the new bind on the spot: its directory must already
+# exist inside the store, or the mount fails, the activation reports failure and the update engine
+# rolls a good system back. Create the directory first, with the owner and mode its program expects.
 #
 # Recovery: the store's recovery key is manamesh `secrets/nixsurfer-store.yaml` (both YubiKeys +
 # break-glass, no host key); `systemd-cryptsetup attach` asks for it when no enrolled key is
@@ -58,6 +62,7 @@ let
     ${nbClient.dir.state} = "netbird-mesh";
     "${home}/.ssh" = "ssh";
     "${home}/.config/glab-cli" = "glab-cli";
+    "${home}/.config/gh" = "gh";
   };
   mountPoints = [ mountPoint ] ++ lib.attrNames binds;
   wants = [ nbUnit ]; # started with the store; nixsurfer-unlock reports any that did not

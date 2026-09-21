@@ -52,8 +52,10 @@ ports even though the reason does not.
 3. **One credential store, opened by a touch** — zaneyos ADR-0006's mechanism, re-derived
    rather than copied (ADR-0001). A LUKS2 file at `/var/lib/nixsurfer-store.img`, enrolled
    to **both** YubiKeys' FIDO2 side with user-presence, opened after
-   login by `nixsurfer-unlock` and bind-mounted **in place** over three directories —
-   `~/.ssh`, `~/.config/glab-cli` and `/var/lib/netbird-mesh`. The Nextcloud app password is
+   login by `nixsurfer-unlock` and bind-mounted **in place** over four directories —
+   `~/.ssh`, `~/.config/glab-cli`, `~/.config/gh` and `/var/lib/netbird-mesh` (`~/.config/gh`
+   joined 2026-09-21 with the GitHub CLI: its token can merge to `main` here and in
+   meglaptop, and a merge there is a deploy — glab's kind of credential). The Nextcloud app password is
    not bound: `/etc/nixsurfer` also holds `daniel-pw`, the hash PAM reads AT login, and the
    update engine's deploy keys — both needed before the store can open — so the password
    moved INTO the store and the account points at it there, the way NixMain did it.
@@ -106,7 +108,9 @@ ports even though the reason does not.
 9. **Left out deliberately: KWallet.** glab keeps its token in plain YAML, so the wallet
    is not in the credential path at all. Putting it behind the touch would mean either
    NixMain's keyring-restart dance or a KWallet→gnome-keyring migration; that is its own
-   change, and Daniel has not blocked it.
+   change, and Daniel has not blocked it. gh (2026-09-21) would pick the wallet by default —
+   the Secret Service on this machine IS KWallet — so it logs in with `--insecure-storage`,
+   which keeps its token a plain file inside the store.
 
 ## Consequences
 
@@ -118,7 +122,8 @@ ports even though the reason does not.
   machine now holds admin reach; it still holds no admin *secret*, because the store holds
   them and the token opens the store. No LUKS on the system disk, as before.
 - **A lost or stolen Surface costs a revocation, not a re-key:** remove its peer, drop its
-  SSH public key from `modules/base.nix` and the five box repos, rotate two forge tokens.
+  SSH public key from `modules/base.nix` and the five box repos, rotate two forge tokens,
+  and revoke gh's GitHub token (since 2026-09-21).
   No manamesh secret is re-keyed, because none was ever readable here.
 - **Losing both YubiKeys is manamesh's break-glass problem** (its ADR-0009), not this
   repo's — plus this store's own recovery key, which lives there too.

@@ -494,7 +494,14 @@
   environment.systemPackages = with pkgs; [
     glab vim wget curl htop                 # CLI seeds (glab = GitLab CLI; git + git-lfs come from programs.git above)
     sops age age-plugin-yubikey yubikey-manager # admin station (ADR-0022): estate secrets, opened by the YubiKey
-    claude-code                             # Anthropic's agentic CLI (version pinned ahead of nixpkgs below; read-only store = no self-update)
+    # GitHub's CLI, so a PR here opens, waits on the flake check and merges from a terminal. Its
+    # token can merge to main here and in meglaptop, and on both a merge is a deploy — so it lives
+    # where glab's does: ~/.config/gh is bound into the credential store (credential-store.nix,
+    # ADR-0022). Log in with `gh auth login --insecure-storage`: without the flag gh prefers the
+    # Secret Service, which on this machine is KWallet — the disk-resident store ADR-0022 rejected.
+    # "Insecure" only means a plain file, and that file sits inside the LUKS store.
+    gh
+    claude-code                            # Anthropic's agentic CLI (version pinned ahead of nixpkgs below; read-only store = no self-update)
     gitkraken                               # Git GUI client (unfree, Electron)
     firefox brave                           # browsers
     thunderbird                             # email

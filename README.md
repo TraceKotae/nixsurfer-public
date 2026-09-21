@@ -40,7 +40,7 @@ deliberate (ADR-0010): service-consumer laptops with no persistent data, where a
 passphrase is a usability/lockout burden.
 That call stands; its reason no longer does. An admin station holds credentials worth
 protecting (ADR-0022), so the disk stays unencrypted and the things that open the estate —
-`~/.ssh`, glab's tokens, the mesh identity and the Nextcloud app passwords — move into a
+`~/.ssh`, glab's and gh's tokens, the mesh identity and the Nextcloud app passwords — move into a
 LUKS2 file that one YubiKey touch opens after login, bind-mounted in place over the paths
 programs already use — and nothing on the disk opens a box or a secret without it
 (`modules/credential-store.nix`). No key plugged in means no mesh, no `~/.ssh` and no forge
@@ -66,6 +66,11 @@ The admin's whole control surface is *"what's on `main`."* Push a commit → it'
 next login. Privilege is one passwordless wrapper (`sudo nixsurfer-update check|apply`); the
 on-device config key is **read-only** (a stolen laptop can't alter anyone's config — the
 guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
+
+**By hand**, `nixsurfer-update` runs the same flow in any terminal. `nixsurfer-update -y` gives the
+consent on the command line instead of at the prompt, so it needs no terminal at all — an SSH
+session, or an agent that reads its output — and grants nothing new. It installs but never reboots: a staged kernel is reported and the reboot
+stays a person's. The login terminal never passes `-y`.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock`, opens a PR that **auto-merges once `flake check` is green** (ADR-0015), and the next login

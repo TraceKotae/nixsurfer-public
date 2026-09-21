@@ -43,7 +43,7 @@
         ./modules/update-engine.nix
 
         # The credential store: one LUKS2 file a YubiKey touch opens after login, bind-mounted
-        # in place over ~/.ssh, glab's tokens and the mesh identity. Takes NetBird off boot.
+        # in place over ~/.ssh, glab's and gh's tokens and the mesh identity. Takes NetBird off boot.
         # See ADR-0022.
         ./modules/credential-store.nix
 
