@@ -121,11 +121,17 @@ a deliberate gap and the safe direction of it: a PR that waits is visible, an un
 a 3h local compile is not. It also reverses this ADR's *"No automerge (manual merge, as manamesh) —
 rejected"* alternative, for a reason that did not exist when it was written: the estate cache did not
 yet gate anything, so "autonomous" then meant "merged on the weaker gate, then maybe built".
-
 **Next, in manamesh** (not in this repo): msa2 watches the `renovate/*` branch, builds it, and
-fast-forwards `main` over a second, write-scoped deploy key — the builder keeps its read-only one. Three
-verdicts, not one deadline: built-green merges, built-**failed** refuses and stays unmerged, and
-never-looked defers to a bounded deadline where the device's own atomic rollback (ADR-0004) is the gate,
-exactly as it is today. `nixcache-renovate-summon` — a clock aimed at an observed merge time, now
-~2h40m before Renovate even starts — is deleted rather than re-aimed, because with a whole-Friday window
-there is nothing left to aim at.
+fast-forwards `main` over a second, write-scoped deploy key — the builder keeps its read-only one.
+**msa2 is the only merger, and there is no automatic deadline** (Daniel, 2026-09-26). A deploy key
+cannot set a commit status, so Renovate can never see msa2's verdict: a Renovate-side deadline would
+merge a rev msa2 *proved* broken. Leaving msa2 alone with the decision keeps the refusal exact — a
+build that fails stays unmerged — at the price that a long msa2 outage delays a bump rather than
+landing it late automatically. That price is paid in daylight: such a stall shows in three independent
+places — the open PR, the builder's sticky-red Gatus tile (`hosts/msa2/nixcache-reporter.nix`, which
+alerts by email and ntfy), and this machine's own freshness line going loud at `STALE_DAYS`. The
+refusal is a saved build, not a safety property: a broken rev that did reach the device would fail its
+build, leave the old generation running and be logged — the case this ADR's Consequences already
+describe. `nixcache-renovate-summon` — a clock aimed at an observed merge time, now ~2h40m before
+Renovate even starts — is deleted rather than re-aimed, because with a whole-Friday window there is
+nothing left to aim at.

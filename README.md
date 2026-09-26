@@ -87,9 +87,11 @@ out-of-band bump is the `renovate` workflow dispatched with **`ignore-schedule`*
 arrives as a signed download instead of an hours-long local compile — and because that build covers the
 whole closure, it is a *stronger* gate than `flake check`, which only evaluates the config and builds
 `checks.*`. So Renovate no longer self-merges on green. **Today the merge is a hand** on a green PR;
-msa2 becoming the merger — build the branch, merge it, with a deadline that merges anyway if msa2 never
-looked — is the next step, and lives in manamesh. Off-mesh a build still proceeds locally exactly as
-before: the cache accelerates the *device*, and gates the *merge*.
+msa2 becoming the merger — watch the branch, build it, merge it on green and leave it alone on failure
+— is the next step, and lives in manamesh. There is deliberately **no automatic deadline**: msa2 is the
+only merger, so a build that fails stays unmerged, and an msa2 outage delays a bump instead of landing
+it unbuilt. Off-mesh a build still proceeds locally exactly as before: the cache accelerates the
+*device*, and gates the *merge*.
 
 **Flatpak apps** (today just the Bambu slicer — **ADR-0024**) are declared in `modules/flatpak.nix` but
 delivered by Flathub: `main` decides *which* apps exist, Flathub decides their version. The reconcile
