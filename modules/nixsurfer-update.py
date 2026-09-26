@@ -48,7 +48,7 @@ from rich.text import Text
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
-RENOVATE_WEEKDAY = 4  # Fri — the weekly auto-bump day shown to the user; keep in sync with .github/workflows/renovate.yml
+STALE_DAYS = 14  # two missed weekly bumps; past this the freshness line stops being dim (ADR-0015 §Revision)
 
 console = Console()
 
@@ -70,16 +70,21 @@ def _nixpkgs_date() -> datetime.date | None:
 
 
 def freshness_line() -> str | None:
-    """A dim one-liner: package age + the weekly auto-refresh cadence. None if undeterminable.
-    'days old' advances until a Renovate bump lands and the system rebuilds, then resets — so it
-    reads as 'days since the last package update'. The gap this closes: ADR-0015."""
+    """A one-liner: how old the running package set is. None if undeterminable.
+    'days old' advances until a bump lands and the system rebuilds, then resets — so it reads as
+    'days since the last package update'. It states that measurement and nothing else: the version
+    before this one also promised "auto-refresh weekly · next in Nd", computed from a hard-coded
+    weekday rather than from any evidence, and went on saying it at every login through 36 days of no
+    bump at all (ADR-0015 §Revision). Past STALE_DAYS it stops being dim, because by then the thing
+    worth looking at is the producer, not this number."""
     d = _nixpkgs_date()
     if d is None:
         return None
-    today = datetime.date.today()
-    age = (today - d).days
-    nxt = (RENOVATE_WEEKDAY - today.weekday()) % 7 or 7  # days to the next auto-bump (next week if today is it)
-    return f"[dim]packages {age}d old (nixpkgs {d.isoformat()}) · auto-refresh weekly · next in {nxt}d[/]"
+    age = (datetime.date.today() - d).days
+    if age >= STALE_DAYS:
+        return (f"[bold yellow]packages {age}d old (nixpkgs {d.isoformat()}) — the weekly bump has not "
+                "landed; what to check is the producer, not this machine[/]")
+    return f"[dim]packages {age}d old (nixpkgs {d.isoformat()})[/]"
 
 
 # ── primitives ────────────────────────────────────────────────────────────────

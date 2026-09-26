@@ -565,16 +565,22 @@
   # in the SAME commit (.github/scripts/claude-code-hash.mjs; node, not nix, because the command runs
   # inside Renovate's own container). The hash is SRI rather than NixMain's nix-base32 for exactly
   # that reason: base64-of-a-sha256 is computable without nix. The marker NAMES stay NixMain's, so the
-  # two-line rewrite `zcli update-claude` performs still fits this file. Bumps ride the Friday-morning
-  # window with the lock bump, so the machine keeps ONE weekly update event; a major is PR-only.
+  # two-line rewrite `zcli update-claude` performs still fits this file. Bumps share the lock bump's
+  # whole-Friday window, so the machine keeps ONE weekly update event; a major is hand-merged.
   #
-  # checks.claude-code in flake.nix is what makes automerging that safe: `nix flake check` BUILDS this
-  # package, so a version bumped without its digest (a failed task, a release with no linux-x64 yet)
-  # fails the PR gate instead of the device — the engine check's bargain (ADR-0018), applied to a pin.
-  # By hand, when Friday is too far away:
+  # checks.claude-code in flake.nix is what makes moving this pin unattended safe at all: `nix flake
+  # check` BUILDS this package, so a version bumped without its digest (a failed task, a release with
+  # no linux-x64 yet) fails the PR gate instead of the device — the engine check's bargain (ADR-0018),
+  # applied to a pin. Since 2026-09-26 the merge itself is no longer Renovate's (ADR-0015 §Revision):
+  # what reaches this machine gets built on msa2 first, so the PR waits for a merger rather than
+  # self-merging on green.
+  # By hand, when Friday is too far away, the first choice is the workflow's `ignore-schedule`
+  # dispatch — it performs this same rewrite through the same allowlisted command. Without GitHub:
   #   v=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-code/latest | jq -r .version)
   #   sed -i "s|version = \"[^\"]*\"; # CLAUDE_CODE_VERSION|version = \"$v\"; # CLAUDE_CODE_VERSION|" configuration.nix
-  #   node .github/scripts/claude-code-hash.mjs "$v"
+  #   nix shell nixpkgs#nodejs -c node .github/scripts/claude-code-hash.mjs "$v"
+  # That last line needs the `nix shell`: there is no `node` on this machine, so the bare `node …` this
+  # block used to spell could only ever have run inside Renovate's container, never here.
   # The pin is checked at build time, not on the device: nixpkgs' versionCheckHook runs
   # `claude --version` and fails the build unless the binary self-reports the version below.
   nixpkgs.overlays = [
@@ -606,9 +612,12 @@
     # Auto-memory writes facts into a per-project store the agent reads back as truth in later
     # sessions. manamesh's working agreements refuse that on purpose — "the repo is the only
     # memory", because a remembered port or subnet outlives the change that moved it — and this
-    # machine now runs sessions against that repo (ADR-0022). The key is real in the pinned
-    # claude-code 2.1.278 (it sits in the bundle next to autoMemoryDirectory, checked before
-    # declaring it), and the policy tier is the one place a /config edit cannot undo it.
+    # machine now runs sessions against that repo (ADR-0022). The key is real in the pinned build —
+    # it sits in the bundle next to autoMemoryDirectory, and every bump of this pin re-checks it
+    # rather than trusting a version written down here:
+    #   grep -ac autoMemoryEnabled "$(dirname "$(readlink -f "$(command -v claude)")")/.claude-wrapped"
+    # (the bundle, NOT bin/claude — that one is a 20 KB makeBinaryWrapper ELF and greps as absent).
+    # The policy tier is the one place a /config edit cannot undo the key.
     autoMemoryEnabled = false;
   };
 

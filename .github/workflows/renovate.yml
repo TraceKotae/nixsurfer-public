@@ -1,36 +1,43 @@
 # Self-hosted Renovate — the "producer" for the login update engine (ADR-0015). It bumps flake.lock
-# WEEKLY (the nix manager + lockFileMaintenance schedule in renovate.json) and opens a PR; Renovate
-# self-merges it once .github/workflows/flake-check.yml is green, then the device's login engine
-# delivers it (ADR-0003). Mirrors manamesh's renovate.yml, simplified to GitHub-hosted only.
-#
-# Since 2026-09-20 it also maintains the claude-code pin in configuration.nix — ADR-0015's producer
-# reaching past flake.lock: renovate.json's custom regex manager bumps the CLAUDE_CODE_VERSION marker
-# from npm, and the post-upgrade command allowlisted below rewrites the digest beside it in the same
-# commit. flake-check BUILDS that pin (checks.claude-code), so the pair is proven before the merge,
-# never on the device. Pin bumps share the lock bump's Friday window; a MAJOR is PR-only.
+# WEEKLY (the nix manager + lockFileMaintenance schedule in renovate.json) and maintains the
+# claude-code pin in configuration.nix beside it; the device's login engine delivers whatever is on
+# `main` (ADR-0003). Mirrors manamesh's renovate.yml, simplified to GitHub-hosted only.
 #
 # A GitHub App token (not GITHUB_TOKEN) is required so Renovate's PRs actually trigger the flake-check
-# gate (GITHUB_TOKEN-authored PRs don't fire CI). NOTE: GitHub branch protection / platform auto-merge
-# need Pro on a PRIVATE repo, so we rely on Renovate's OWN automerge (it merges via API on a later run
-# once the check is green). So the schedule opens the bump Friday MORNING (Berlin), a second run two
-# hours later merges it once green, and a daily run is a safety net — the update is offered from the
-# next login and sits over the weekend, when Daniel is around to catch a regression.
+# gate (GITHUB_TOKEN-authored PRs don't fire CI).
 #
-# Friday MORNING since 2026-07-31 (was evening): the estate cache (manamesh ADR-0060) pre-builds every
-# merged tip on msa2 within ~15 min — a morning merge makes "msa2 is building configs" a fixed,
-# predictable Friday-late-morning slot (clear of evening game/recording loads) and has the cache warm
-# hours before any login. Cron is UTC; Berlin reads 1h earlier in winter — renovate.json's schedule
-# window ("after 7am and before 1pm on friday") covers both offsets.
+# TWO CLOCKS, AND WHY THE WINDOW IS NOW THE WHOLE DAY (2026-09-26, ADR-0015 §Revision). A bump needs
+# two independent clocks to agree: this cron (UTC, delivered best-effort by GitHub) and renovate.json's
+# `schedule` (Berlin, hard). Measured over four Fridays, GitHub delivered the 06:17 UTC run at 11:17,
+# 11:23, 11:17 and 11:53 UTC — 5h00m to 5h36m late, against a window that closed at 11:00 UTC and so
+# allowed 4h43m. Every Friday missed by 17–53 minutes: the lock bump last landed 2026-08-21 and the
+# claude-code pin never moved at all, while the dependency dashboard quietly held both under "Awaiting
+# Schedule". The worst delay seen anywhere was +12h27m (2026-08-28). So the window is now `* * * * 5` —
+# anytime Friday, Berlin, which is Renovate's own idiom for a whole day (`schedule:weekends` is
+# `* * * * 0,6`) and the non-deprecated cron form. That gives the first run 15h43m of slack and hands
+# each of the three Friday runs below an independent chance, so the delay can no longer decide whether
+# a week's update happens.
+#
+# RENOVATE NO LONGER MERGES (renovate.json `automerge: false`). What reaches nixsurfer must be BUILT
+# first — a merge is what the device's login engine delivers, and the estate cache (our ADR-0020,
+# manamesh ADR-0060) is the only thing that keeps a Surface closure off the tablet's own CPU. So the
+# merge waits on msa2 having built the rev, and msa2 becomes the merger; until that lands, every bump
+# is merged by hand. The wider window opening a bump nobody merges is the intended state for that gap:
+# a PR that waits is visible, an unbuilt closure on a 3h local compile is not.
 name: renovate
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      ignore-schedule:
+        description: "Force past Renovate schedules (open the weekly bump off-window — e.g. an out-of-band claude-code pin)"
+        type: boolean
+        default: false
   schedule:
-    - cron: "17 6 * * 5" # Fri ~08:17 Berlin (07:17 winter) — open the weekly flake.lock bump (lockFileMaintenance window)
-    - cron: "17 8 * * 5" # Fri ~10:17 Berlin — merge it once flake-check is green; msa2's builder tick
-                         #                     (:07/15) then makes ~10:22–11:05 Berlin the weekly build hour
-    - cron: "17 9 * * *" # daily ~11:17 Berlin — safety-net merge / action-pin housekeeping. Never bumps:
-                         #                       the lock bump only fires inside the Friday-morning window.
+    - cron: "17 6 * * 5" # Fri, first chance to open the weekly bump (~11:20 UTC once GitHub delivers it)
+    - cron: "17 8 * * 5" # Fri, second chance — independent of the first, both land inside the whole-Friday window
+    - cron: "17 9 * * *" # daily — dependency dashboard + unscheduled deps (the action pins). Never bumps the
+                         #         lock or the claude-code pin: those two are Friday-only in renovate.json.
 
 permissions:
   contents: read
@@ -62,3 +69,9 @@ jobs:
           # the Handlebars template BEFORE matching it against this list, so the regex sees the real
           # version string — and anything else the repo config might ask for simply never runs.
           RENOVATE_ALLOWED_COMMANDS: '["^node \\.github/scripts/claude-code-hash\\.mjs [0-9]+\\.[0-9]+\\.[0-9]+$"]'
+          # Schedules gate WHAT Renovate does, not when this workflow runs — a dispatch outside Friday
+          # silently skips the weekly bump, which is why the dependency dashboard's checkbox was the only
+          # off-window lever this repo had. ignore-schedule=true clears the gates for that one run (the
+          # documented force pattern, backported from meglaptop); '{}' is a no-op, so cron runs behave
+          # exactly as before.
+          RENOVATE_FORCE: ${{ inputs.ignore-schedule == true && '{"schedule":null}' || '{}' }}

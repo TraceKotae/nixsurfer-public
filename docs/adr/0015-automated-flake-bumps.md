@@ -72,3 +72,60 @@ that convention (ADR-0001/0002), simplified to **GitHub-hosted only**.
   config would no longer map to a repo commit), and removes vetting.
 - **Full toplevel build in CI.** Rejected: the Surface-kernel compile + Plasma closure blow GitHub-runner
   time/disk; the device builds locally anyway (ADR-0005) and is the natural build-gate.
+
+## Revision 2026-09-26 — the window is the whole of Friday, and Renovate stops merging
+
+**What broke.** A bump needed **two clocks to agree**: this workflow's cron (UTC, delivered
+best-effort by GitHub) and `renovate.json`'s `schedule` (Berlin, hard). Measured over four
+consecutive Fridays, GitHub delivered the `17 6 * * 5` run at **11:17, 11:23, 11:17 and 11:53 UTC** —
+5h00m to 5h36m late — against a window that closed at 11:00 UTC and therefore allowed 4h43m. Every
+Friday missed by **17 to 53 minutes**. The worst delay observed anywhere was **+12h27m** (2026-08-28).
+Nothing reported it: `flake.lock` last moved **2026-08-21**, the `claude-code` pin had **never** moved
+since it landed on 2026-09-20, and both sat under *Awaiting Schedule* on the dependency dashboard
+while the login line went on promising `auto-refresh weekly · next in Nd`. Five weeks stale, reported
+fine at every login.
+
+The sibling repo (`meglaptop`, seeded from this one) was healthy throughout — not by better design but
+because its cron sits at 17:17 UTC, where the same measurement shows only +2h20m to +3h13m of delay.
+The difference was the queue, not the config.
+
+**What changes.**
+
+- **The window becomes `["* * * * 5"]`** — anytime Friday, Berlin. That is Renovate's own idiom for a
+  whole day (`schedule:weekends` is `"* * * * 0,6"`) and the non-deprecated form; the later-text syntax
+  this repo used (`"after 7am and before 1pm on friday"`) is deprecated upstream. The first Friday run
+  now has **15h43m** of slack instead of 4h43m, and all three Friday runs get an independent chance, so
+  GitHub's delivery time can no longer decide whether a week's update happens.
+- **Renovate no longer merges** (`automerge: false`, globally — no per-manager split). What reaches
+  nixsurfer must be **built** first: a merge is what the login engine delivers, and the estate cache
+  (ADR-0020, manamesh ADR-0060) is the only thing keeping a Surface closure off the tablet's own CPU.
+  A whole-Friday window makes the merge time unpredictable, which would have made the *un*cached login
+  the normal case — the wider window alone would have traded a missed update for a 3h local compile.
+- **The build is also the better gate.** msa2 builds `system.build.toplevel`, which contains the KIO
+  plugin (`modules/nextcloud-filemanager.nix` puts it in `systemPackages`, and says outright that it is
+  the flake's CI check), the engine with its build-time shellcheck/flake8 (ADR-0018) and the
+  `claude-code` pin. So the prebuild **subsumes all three `checks.*`**, while `nix flake check` only
+  evaluates the config and builds those three. The gate we were merging on was the weaker one.
+- **An off-window lever exists**: the workflow gains meglaptop's `ignore-schedule` dispatch input
+  (`RENOVATE_FORCE: {"schedule":null}`). Before this, a plain `workflow_dispatch` ran Renovate *still
+  bound by the schedule*, so it could not open a held bump at all — the dashboard checkbox was the only
+  lever this repo had.
+- **The freshness line measures instead of promising.** `RENOVATE_WEEKDAY` is deleted along with
+  `· auto-refresh weekly · next in Nd`: that text was computed from a hard-coded weekday, never from
+  evidence, and is what made five weeks of nothing look like a cadence. The line now states the age it
+  measured, and past `STALE_DAYS` (14 — two missed weeks) stops being dim and names the producer as the
+  thing to check. This supersedes the *Visibility (Option B)* bullet above.
+
+**Consequences.** Until msa2 becomes the merger, **every bump is merged by hand** on a green PR. That is
+a deliberate gap and the safe direction of it: a PR that waits is visible, an unbuilt closure landing on
+a 3h local compile is not. It also reverses this ADR's *"No automerge (manual merge, as manamesh) —
+rejected"* alternative, for a reason that did not exist when it was written: the estate cache did not
+yet gate anything, so "autonomous" then meant "merged on the weaker gate, then maybe built".
+
+**Next, in manamesh** (not in this repo): msa2 watches the `renovate/*` branch, builds it, and
+fast-forwards `main` over a second, write-scoped deploy key — the builder keeps its read-only one. Three
+verdicts, not one deadline: built-green merges, built-**failed** refuses and stays unmerged, and
+never-looked defers to a bounded deadline where the device's own atomic rollback (ADR-0004) is the gate,
+exactly as it is today. `nixcache-renovate-summon` — a clock aimed at an observed merge time, now
+~2h40m before Renovate even starts — is deleted rather than re-aimed, because with a whole-Friday window
+there is nothing left to aim at.

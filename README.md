@@ -73,14 +73,23 @@ session, or an agent that reads its output — and grants nothing new. It instal
 stays a person's. The login terminal never passes `-y`.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
-`flake.lock`, opens a PR that **auto-merges once `flake check` is green** (ADR-0015), and the next login
-offers it like any other commit. The login terminal shows a freshness line — `packages N days old …`.
-The same producer keeps `claude-code` pinned ahead of nixpkgs: a custom manager bumps the version marker
-in `configuration.nix`, a post-upgrade task rewrites its digest, and `flake check` builds the pin before
-the PR can merge.
-Since **ADR-0020** the estate cache (manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the
-mesh even a Surface-kernel bump arrives as a signed download instead of an hours-long local compile —
-off-mesh, builds proceed locally exactly as before (the cache is an accelerator, never a dependency).
+`flake.lock` and opens a PR (ADR-0015), and the next login offers whatever is on `main` like any other
+commit. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
+missed weeks instead of promising a cadence it cannot observe. The same producer keeps `claude-code`
+pinned ahead of nixpkgs: a custom manager bumps the version marker in `configuration.nix`, a post-upgrade
+task rewrites its digest, and `flake check` builds the pin before the PR can merge. Renovate's window is
+the **whole of Friday** (Berlin), because GitHub delivers a scheduled run hours late and a narrow window
+silently swallowed four weeks of updates — **ADR-0015 §Revision** carries the measurements. An
+out-of-band bump is the `renovate` workflow dispatched with **`ignore-schedule`**.
+
+**Nothing merges here until it has been built** (ADR-0015 §Revision). Since **ADR-0020** the estate cache
+(manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the mesh even a Surface-kernel bump
+arrives as a signed download instead of an hours-long local compile — and because that build covers the
+whole closure, it is a *stronger* gate than `flake check`, which only evaluates the config and builds
+`checks.*`. So Renovate no longer self-merges on green. **Today the merge is a hand** on a green PR;
+msa2 becoming the merger — build the branch, merge it, with a deadline that merges anyway if msa2 never
+looked — is the next step, and lives in manamesh. Off-mesh a build still proceeds locally exactly as
+before: the cache accelerates the *device*, and gates the *merge*.
 
 **Flatpak apps** (today just the Bambu slicer — **ADR-0024**) are declared in `modules/flatpak.nix` but
 delivered by Flathub: `main` decides *which* apps exist, Flathub decides their version. The reconcile
