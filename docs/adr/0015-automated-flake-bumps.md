@@ -135,3 +135,45 @@ build, leave the old generation running and be logged — the case this ADR's Co
 describe. `nixcache-renovate-summon` — a clock aimed at an observed merge time, now ~2h40m before
 Renovate even starts — is deleted rather than re-aimed, because with a whole-Friday window there is
 nothing left to aim at.
+
+## Revision 2026-09-28 — an hourly cap held the bump the window had just freed, and Renovate read the wrong nixpkgs
+
+**What broke.** The whole-Friday window merged on Saturday 2026-09-26 and was exercised within the hour
+through its new lever: an `ignore-schedule` dispatch (run `36244299275`, `RENOVATE_FORCE:
+{"schedule":null}`). It opened the claude-code pin (#55) and the action bump (#56), and stopped. The
+lock bump the lever exists for never started: the dependency dashboard moved it from *Awaiting
+Schedule* to **Rate-Limited** (13:12Z, and again at 13:45Z), and an info-level log says nothing.
+Renovate's default `prHourlyLimit` is **2 PRs per clock hour**, and Renovate works through
+`lockFileMaintenance` **last** — after pin, digest, patch, minor and major — so a run that opens two
+other PRs first has spent the hour before it gets there. `force` cleared the schedule; nothing cleared
+the cap. A scheduled Friday would usually have squeezed the bump through a later run in another UTC
+hour; a dispatch is used exactly when updates have piled up, which is exactly when it could not.
+
+**And Renovate never saw this repo's nixpkgs.** The dashboard's detected dependencies listed `nixpkgs
+nixos-unstable`. nixos-hardware declares its own `nixpkgs` (a nixos-unstable tarball, used only for
+its formatter, packages and checks); left unfollowed it took the lock node name `nixpkgs` and pushed
+ours to `nixpkgs_2`, and Renovate's nix manager looks a root input's node up by the input's name. So it
+read nixos-hardware's tarball as ours and never extracted `nixos-26.05` at all. The weekly bump did not
+depend on it — `lockFileMaintenance` updates the whole lock — but the release migration the MAJOR
+packageRule exists for (26.05 → 26.11; 26.05 is out of support after 2026-12-31) could never have been
+raised.
+
+**What changes.**
+
+- **`prHourlyLimit: 0`.** The cap throttles PR floods; a dozen dependencies and no automerge leave it
+  nothing to throttle — only the one update that matters to lose.
+- **The lock bump sorts first** (`prPriority: 10` on `lockFileMaintenance`), so a limit that bites in
+  future defers something else.
+- **`nixos-hardware.inputs.nixpkgs.follows = "nixpkgs"`.** No store path changes — with the revision
+  stamp held constant the toplevel derivation is identical to the unfollowed one — every locked rev
+  stays put, and the lock loses a nixos-unstable tarball every `nix flake update` fetched for nothing.
+- The `ignore-schedule` lever now does what the 2026-09-26 Revision said it did.
+
+**Verified before merge, on a GitHub runner rather than the tablet's CPU** (a throwaway push-triggered
+workflow on a branch deleted afterwards), with the image production pulls (`renovate:44`, 44.116.1):
+`renovate-config-validator --strict` passes; a `--platform=local` lookup of main's flake extracts
+`nixpkgs nixos-unstable` — the dashboard's misread, reproduced — and of this change's flake `nixpkgs
+nixos-26.05`. Neither proposes any per-input `nix` update, so seeing the real input opens no mid-week
+`nixpkgs` PR and the device keeps one weekly update event. The migration PR itself cannot be observed
+until a `nixos-26.11` branch exists. **The end-to-end test is the dispatch that opens the held bump**:
+the lock PR opens beside whatever else is due, and the dashboard shows no *Rate-Limited* section.

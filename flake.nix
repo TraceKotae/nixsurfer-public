@@ -8,6 +8,11 @@
 
     # linux-surface kernel + firmware + quirks. Tracks all releases from master.
     nixos-hardware.url = "github:NixOS/nixos-hardware/master";
+    # Its own nixpkgs (a nixos-unstable tarball) feeds only its formatter/packages/checks, never the modules
+    # we import, so following ours changes no store path (toplevel drv identical, 2026-09-28). Unfollowed it
+    # took the lock node `nixpkgs`, ours became `nixpkgs_2`, and Renovate — which looks a root input up by
+    # its name — read nixos-unstable as ours: blind to nixos-26.05 and its release migration (ADR-0015).
+    nixos-hardware.inputs.nixpkgs.follows = "nixpkgs";
 
     disko.url = "github:nix-community/disko";
     disko.inputs.nixpkgs.follows = "nixpkgs";

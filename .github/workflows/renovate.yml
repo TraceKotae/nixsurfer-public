@@ -24,6 +24,12 @@
 # merge waits on msa2 having built the rev, and msa2 becomes the merger; until that lands, every bump
 # is merged by hand. The wider window opening a bump nobody merges is the intended state for that gap:
 # a PR that waits is visible, an unbuilt closure on a 3h local compile is not.
+#
+# AND A THIRD GATE NEITHER CLOCK SHOWED: THE HOURLY CAP (2026-09-28, ADR-0015 §Revision). Renovate's
+# default prHourlyLimit is 2 PRs per clock hour, and it works through lockFileMaintenance LAST. The first
+# ignore-schedule dispatch cleared the schedule, opened the claude-code pin and an action bump, and the
+# lock bump it was dispatched for went to "Rate-Limited" on the dashboard with nothing in the log.
+# renovate.json now sets prHourlyLimit 0 and sorts the lock bump first.
 name: renovate
 
 on:
@@ -71,7 +77,8 @@ jobs:
           RENOVATE_ALLOWED_COMMANDS: '["^node \\.github/scripts/claude-code-hash\\.mjs [0-9]+\\.[0-9]+\\.[0-9]+$"]'
           # Schedules gate WHAT Renovate does, not when this workflow runs — a dispatch outside Friday
           # silently skips the weekly bump, which is why the dependency dashboard's checkbox was the only
-          # off-window lever this repo had. ignore-schedule=true clears the gates for that one run (the
-          # documented force pattern, backported from meglaptop); '{}' is a no-op, so cron runs behave
-          # exactly as before.
+          # off-window lever this repo had. ignore-schedule=true clears the schedule for that one run (the
+          # documented force pattern, backported from meglaptop) — and only the schedule: the hourly cap
+          # held the lock bump behind this run's other PRs until renovate.json set prHourlyLimit 0
+          # (2026-09-28). '{}' is a no-op, so cron runs behave exactly as before.
           RENOVATE_FORCE: ${{ inputs.ignore-schedule == true && '{"schedule":null}' || '{}' }}

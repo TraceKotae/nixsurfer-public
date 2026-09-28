@@ -79,8 +79,10 @@ missed weeks instead of promising a cadence it cannot observe. The same producer
 pinned ahead of nixpkgs: a custom manager bumps the version marker in `configuration.nix`, a post-upgrade
 task rewrites its digest, and `flake check` builds the pin before the PR can merge. Renovate's window is
 the **whole of Friday** (Berlin), because GitHub delivers a scheduled run hours late and a narrow window
-silently swallowed four weeks of updates — **ADR-0015 §Revision** carries the measurements. An
-out-of-band bump is the `renovate` workflow dispatched with **`ignore-schedule`**.
+silently swallowed four weeks of updates — **ADR-0015 §Revision** carries the measurements. Renovate's
+hourly PR cap is off (`prHourlyLimit: 0`) and the lock bump goes first: Renovate works through it last,
+and the cap once let two other PRs hold it back without a word. An out-of-band bump is the `renovate`
+workflow dispatched with **`ignore-schedule`**.
 
 **Nothing merges here until it has been built** (ADR-0015 §Revision). Since **ADR-0020** the estate cache
 (manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the mesh even a Surface-kernel bump
