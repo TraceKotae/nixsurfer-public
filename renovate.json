@@ -34,10 +34,16 @@
       "prPriority": 10
     },
     {
-      "description": "nixpkgs/nixos-hardware MAJOR bumps are deliberate release migrations (stateVersion, kernel - ADR-0005): hand-merged, and they stay hand-merged when an automatic merger returns.",
+      "description": "nixpkgs/nixos-hardware release migrations (stateVersion, kernel - ADR-0005): hand-merged, and they stay hand-merged when an automatic merger returns. MINOR is here on purpose. Today Renovate classifies a channel move against the lock's git rev (lookup: lockedVersion ?? currentVersion), which nixpkgs versioning cannot parse, so every move reads MAJOR. But that versioning reads nixos-YY.MM as [YY, MM]: once the rev stops being the comparison point - renovatebot/renovate#45258 drops lockedVersion - 26.05 -> 26.11 is MINOR and only 26.11 -> 27.05 stays MAJOR (ADR-0015, Revision 2026-09-29).",
       "matchManagers": ["nix"],
-      "matchUpdateTypes": ["major"],
+      "matchUpdateTypes": ["major", "minor"],
       "automerge": false
+    },
+    {
+      "description": "flake.lock moves only through the weekly lock bump, so this machine keeps ONE update event a week (ADR-0015, Revision 2026-09-29). Renovate 44 raises no per-input nix digest update; renovatebot/renovate#45258 would give every branch-tracking input one - nixpkgs, nixos-hardware, disko, nix-flatpak - and the floating renovate:44 image would ship that with no change here: near-daily PRs to hand-merge today, near-daily update events once msa2 merges. Scoped to nix: the action digests and the claude-code pin keep updating.",
+      "matchManagers": ["nix"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
     },
     {
       "description": "claude-code's pin: rewrite the digest in the SAME commit as the version (the command is allowlisted in .github/workflows/renovate.yml - allowedCommands is global-only config), and share the lock bump's whole-Friday window so the device keeps ONE weekly update event. flake check BUILDS the pin (checks.claude-code), so a version whose digest did not get rewritten fails the gate instead of the device.",

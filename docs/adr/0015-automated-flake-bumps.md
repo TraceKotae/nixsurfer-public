@@ -177,3 +177,44 @@ nixos-26.05`. Neither proposes any per-input `nix` update, so seeing the real in
 `nixpkgs` PR and the device keeps one weekly update event. The migration PR itself cannot be observed
 until a `nixos-26.11` branch exists. **The end-to-end test is the dispatch that opens the held bump**:
 the lock PR opens beside whatever else is due, and the dashboard shows no *Rate-Limited* section.
+
+## Revision 2026-09-29 — a migration stays held whatever Renovate calls it, and only the lock bump moves flake.lock
+
+**What was found** — by the audit of meglaptop that carried the 2026-09-28 Revision across (its
+ADR-0003). Both points apply here unchanged. The 2026-09-28 fix itself holds in production: the
+dashboard now reads `nixpkgs nixos-26.05`.
+
+- **The migration rule held by accident.** It matched `major` only. Renovate classifies a channel move
+  against the lock's git rev (`lockedVersion ?? currentVersion` in its lookup), which nixpkgs versioning
+  cannot parse, so today every move reads `major` — a lookup of a lock set to `nixos-25.05` offers 25.11
+  and 26.05, both as `major`. But the versioning itself reads `nixos-YY.MM` as `[YY, MM]`, and
+  Renovate's own `classifyRelease` gives `nixos-26.05 → nixos-26.11` = **minor**.
+  renovatebot/renovate#45258 (open, active) replaces `lockedVersion` with `currentDigest` for every root
+  input, which makes the channel the comparison: from then on a major-only rule holds every other
+  migration only, and its promise — *they stay hand-merged when an automatic merger returns* — fails on
+  26.05 → 26.11 itself.
+- **#45258 also gives every branch-tracking input a digest update of its own** — nixpkgs,
+  nixos-hardware, disko and nix-flatpak, each time its branch moves. The workflow pulls the floating
+  `renovate:44` image, so that would arrive with no commit here: near-daily PRs to merge by hand today,
+  near-daily update events once msa2 merges.
+
+**What changes.**
+
+- The migration rule covers `major` **and** `minor`.
+- Per-input `digest` updates from the nix manager are disabled, so `flake.lock` moves only through the
+  weekly lock bump. The action digest pins and the claude-code pin belong to other managers and keep
+  updating.
+
+**Verified with Renovate 44.115.7, run on this tablet** — a `--platform=local` lookup takes seconds and
+builds nothing: `renovate-config-validator --strict` passes; a lookup of this change extracts `nixpkgs
+nixos-26.05` and proposes no nix update. With disko pinned to an old rev, Renovate proposes a real
+digest update and the new rule drops its branch (`renovate/disko-digest`: two branches without the rule,
+one with it); with the claude-code pin set back to 2.1.280, its patch still gets
+`renovate/anthropic-ai-claude-code-2.x`.
+
+**For msa2 as the merger** (manamesh): `automerge` is off globally here, so every PR already reads
+*Automerge: Disabled* — this rule changes nothing a merger other than Renovate can see. What keeps a
+migration hand-merged under msa2 is msa2 merging only the branches it knows —
+`renovate/lock-file-maintenance` and `renovate/anthropic-ai-claude-code-2.x` (a claude-code major opens
+on a new branch name, so it stays out too) — never the one a migration opens on
+(`renovate/nixpkgs-<YY>.x`).
