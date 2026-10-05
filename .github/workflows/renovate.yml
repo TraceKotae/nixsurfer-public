@@ -18,12 +18,15 @@
 # each of the three Friday runs below an independent chance, so the delay can no longer decide whether
 # a week's update happens.
 #
-# RENOVATE NO LONGER MERGES (renovate.json `automerge: false`). What reaches nixsurfer must be BUILT
-# first — a merge is what the device's login engine delivers, and the estate cache (our ADR-0020,
-# manamesh ADR-0060) is the only thing that keeps a Surface closure off the tablet's own CPU. So the
-# merge waits on msa2 having built the rev, and msa2 becomes the merger; until that lands, every bump
-# is merged by hand. The wider window opening a bump nobody merges is the intended state for that gap:
-# a PR that waits is visible, an unbuilt closure on a 3h local compile is not.
+# RENOVATE MERGES AGAIN (renovate.json `automerge: true`, 2026-10-05 — ADR-0015 §Revision). It stopped
+# on 2026-09-26 for one reason: with a whole-Friday window the merge lands at an unpredictable hour, the
+# login after it is uncached, and an uncached login was a ~3h Surface-kernel compile on the tablet. The
+# plan was for msa2 to build each bump and merge it; until then every bump was to be merged by hand,
+# and "a PR that waits is visible". The first Friday showed the gap from the other side: #63 and #64
+# opened on 2026-10-02, waited three days unmerged, and the tablet reported "already up to date"
+# throughout. The device no longer builds what the cache lacks without asking (ADR-0025), so the reason
+# to hold the merge is gone and the merge is Renovate's again: one branch per run, the lock bump first
+# (prPriority), on a green `flake check`. Migrations and a claude-code major stay hand-merged.
 #
 # AND A THIRD GATE NEITHER CLOCK SHOWED: THE HOURLY CAP (2026-09-28, ADR-0015 §Revision). Renovate's
 # default prHourlyLimit is 2 PRs per clock hour, and it works through lockFileMaintenance LAST. The first
@@ -41,7 +44,8 @@ on:
         default: false
   schedule:
     - cron: "17 6 * * 5" # Fri, first chance to open the weekly bump (~11:20 UTC once GitHub delivers it)
-    - cron: "17 8 * * 5" # Fri, second chance — independent of the first, both land inside the whole-Friday window
+    - cron: "17 8 * * 5" # Fri, second chance — independent of the first, both land inside the whole-Friday window;
+                         #      with automerge back it is also the run that merges what the first one opened
     - cron: "17 9 * * *" # daily — dependency dashboard + unscheduled deps (the action pins). Never OPENS the
                          #         lock bump or the claude-code pin: those two are Friday-only in renovate.json.
                          #         It does MOVE a claude-code PR that is already open (Renovate updates an

@@ -9,9 +9,10 @@
   "nix": { "enabled": true },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["* * * * 5"]
+    "schedule": ["* * * * 5"],
+    "automerge": true
   },
-  "automerge": false,
+  "automerge": true,
   "prHourlyLimit": 0,
   "labels": ["dependencies"],
   "separateMultipleMajor": true,
@@ -29,18 +30,18 @@
   ],
   "packageRules": [
     {
-      "description": "The lock bump is the product, so it goes first. Renovate works through lockFileMaintenance LAST (after pin/digest/patch/minor/major), and its default prHourlyLimit of 2 let the claude-code pin and an action bump spend the hour before the lock bump was reached: on the ignore-schedule dispatch of 2026-09-26 the dashboard parked it under Rate-Limited and the log said nothing (ADR-0015, Revision 2026-09-28). prHourlyLimit is 0 above - a dozen deps and no automerge leave nothing for an hourly cap to protect - and this rule makes any limit that bites in future defer something else.",
+      "description": "The lock bump is the product, so it goes first. Renovate works through lockFileMaintenance LAST (after pin/digest/patch/minor/major), and its default prHourlyLimit of 2 let the claude-code pin and an action bump spend the hour before the lock bump was reached: on the ignore-schedule dispatch of 2026-09-26 the dashboard parked it under Rate-Limited and the log said nothing (ADR-0015, Revision 2026-09-28). prHourlyLimit is 0 above - a dozen deps leave nothing for an hourly cap to protect - and this rule makes any limit that bites in future defer something else. Since Renovate merges again (ADR-0015, Revision 2026-10-05) the order also picks which PR merges first, because Renovate automerges one branch per run: on meglaptop an action bump went first on 2026-09-25 and cost the lock bump two rebases and 42h.",
       "matchUpdateTypes": ["lockFileMaintenance"],
       "prPriority": 10
     },
     {
-      "description": "nixpkgs/nixos-hardware release migrations (stateVersion, kernel - ADR-0005): hand-merged, and they stay hand-merged when an automatic merger returns. MINOR is here on purpose. Today Renovate classifies a channel move against the lock's git rev (lookup: lockedVersion ?? currentVersion), which nixpkgs versioning cannot parse, so every move reads MAJOR. But that versioning reads nixos-YY.MM as [YY, MM]: once the rev stops being the comparison point - renovatebot/renovate#45258 drops lockedVersion - 26.05 -> 26.11 is MINOR and only 26.11 -> 27.05 stays MAJOR (ADR-0015, Revision 2026-09-29).",
+      "description": "nixpkgs/nixos-hardware release migrations (stateVersion, kernel - ADR-0005): hand-merged, and they stay hand-merged now that Renovate merges everything else again (ADR-0015, Revision 2026-10-05). MINOR is here on purpose. Today Renovate classifies a channel move against the lock's git rev (lookup: lockedVersion ?? currentVersion), which nixpkgs versioning cannot parse, so every move reads MAJOR. But that versioning reads nixos-YY.MM as [YY, MM]: once the rev stops being the comparison point - renovatebot/renovate#45258 drops lockedVersion - 26.05 -> 26.11 is MINOR and only 26.11 -> 27.05 stays MAJOR (ADR-0015, Revision 2026-09-29).",
       "matchManagers": ["nix"],
       "matchUpdateTypes": ["major", "minor"],
       "automerge": false
     },
     {
-      "description": "flake.lock moves only through the weekly lock bump, so this machine keeps ONE update event a week (ADR-0015, Revision 2026-09-29). Renovate 44 raises no per-input nix digest update; renovatebot/renovate#45258 would give every branch-tracking input one - nixpkgs, nixos-hardware, disko, nix-flatpak - and the floating renovate:44 image would ship that with no change here: near-daily PRs to hand-merge today, near-daily update events once msa2 merges. Scoped to nix: the action digests and the claude-code pin keep updating.",
+      "description": "flake.lock moves only through the weekly lock bump, so this machine keeps ONE update event a week (ADR-0015, Revision 2026-09-29). Renovate 44 raises no per-input nix digest update; renovatebot/renovate#45258 would give every branch-tracking input one - nixpkgs, nixos-hardware, disko, nix-flatpak - and the floating renovate:44 image would ship that with no change here: near-daily automerged bumps, and so near-daily update events on the device. Scoped to nix: the action digests and the claude-code pin keep updating.",
       "matchManagers": ["nix"],
       "matchUpdateTypes": ["digest"],
       "enabled": false
@@ -58,7 +59,7 @@
       }
     },
     {
-      "description": "A claude-code MAJOR is a new CLI generation (flags, settings schema, the managed-settings keys this repo declares): hand-merged, and it stays hand-merged when an automatic merger returns.",
+      "description": "A claude-code MAJOR is a new CLI generation (flags, settings schema, the managed-settings keys this repo declares): hand-merged, and it stays hand-merged now that Renovate merges everything else again (ADR-0015, Revision 2026-10-05).",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["@anthropic-ai/claude-code"],
       "matchUpdateTypes": ["major"],

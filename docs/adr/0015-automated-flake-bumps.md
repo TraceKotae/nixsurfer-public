@@ -245,3 +245,43 @@ summon the builder itself. msa2 as the merger remains the next step, in manamesh
 Daniel's go (the second deploy key). One line of this ADR's workflow comment was also wrong and is
 corrected: the daily run never *opens* the claude-code pin off-schedule, but it does move one that
 is already open — #64 went 2.1.287 → .288 → .289 while it waited.
+
+## Revision 2026-10-05, evening — Renovate merges again
+
+**Why it stopped, and why that reason is gone.** The 2026-09-26 Revision turned automerge off for
+one reason: a whole-Friday window makes the merge time unpredictable, the login after it uncached,
+and an uncached login was a ~3 h Surface-kernel compile on the tablet. Holding the merge until msa2
+had built the rev was the remedy — msa2 as the merger to come, a hand in the meantime. ADR-0025 took
+the hazard away at the other end, the day the gap was noticed: the engine asks whether an update is
+pre-built before it builds anything, summons the builder itself, and never starts a kernel compile
+unasked. An unbuilt rev on `main` now costs a wait, not three hours of heat, so the merge no longer
+has to wait for the build.
+
+**What changes.** `automerge: true` again, globally and on `lockFileMaintenance`, exactly as before
+#54. Daniel, 2026-10-05: *"restoring renovate automerge is the easiest thing to do here."*
+Unchanged: a migration (nix `major`/`minor`) and a claude-code `major` are opened and left for a
+hand; nix `digest` updates stay off; the lock bump goes first (`prPriority`), which now also decides
+which PR merges first, because Renovate automerges one branch per run — meglaptop lost 42 h to that
+order on 2026-09-25.
+
+**What it costs.** Renovate merges after msa2's one clock (Friday 08:37 UTC), so nothing has built
+the bump when the first login meets it — every week, not some weeks: the claude-code pin moves
+weekly and is a real build. The engine therefore summons msa2 and, unless a kernel is among the
+builds, waits for it in place. msa2 needed 1 m 45 s and 11 s for the two revisions it was asked for
+on 2026-10-05, and the tablet hears of it within a minute more (`narinfo-cache-negative-ttl`). A
+kernel week is offered again at the next login. A rev that cannot be built now reaches `main` — it
+used to stay an open PR — and stays "not pre-built" on the tablet's screen and red on msa2's tile
+until it is fixed. It still never reaches the device's CPU unasked.
+
+**This reverses "msa2 is the only merger, and there is no automatic deadline"** (2026-09-26). The
+merger stays a queued task in manamesh and would still be the stronger gate: nothing unbuilt on
+`main`, and a warm cache at the first login instead of a few minutes' wait. It is no longer what a
+weekly update waits for. Re-aiming msa2's Friday clock to follow the merges would remove most of
+that wait, and is a one-line change over there.
+
+**Verified.** `renovate-config-validator --strict` (Renovate 44.79.2, from this repo's nixpkgs)
+passes for the file as repository config, and a `--platform=local` lookup with the pin set back to
+2.1.280 proposes the patch on `renovate/anthropic-ai-claude-code-2.x`. The App merged its own PRs
+here until 2026-09-22 (#53) and still does on meglaptop, so nothing on GitHub changes. **Not
+verified until it happens:** an automerge under this config. The first is Friday 2026-10-09, or an
+`ignore-schedule` dispatch.

@@ -22,10 +22,11 @@ by comparing its revision to main (ADR-0025):
   · "waiting upstream" — updates the producer opened on a branch that nobody merged. Without it
     "up to date" is all this screen can say about them, and said so on 2026-10-03.
   · "not pre-built" — between consent and install, root's `plan` verb reports what the install
-    would cost. If the estate cache has not built it, the choice is to ask the builder and
-    install at the next login, or to build here; the default is never a silent three-hour
-    compile. -y installs a pre-built update only (exit 3 otherwise); --build-locally says the
-    other thing out loud.
+    would cost. If the estate cache has not built it, the builder is asked; without a kernel
+    among the builds the screen waits the minute or two msa2 needs and then installs, and with
+    one it comes back at the next login. What never happens by itself is a three-hour compile
+    here. -y installs a pre-built update only (exit 3 otherwise); --build-locally says the other
+    thing out loud.
 
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
@@ -62,6 +63,8 @@ SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progre
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 STALE_DAYS = 14  # two missed weekly bumps; past this the freshness line stops being dim (ADR-0015 §Revision)
 NOT_PREBUILT = 3  # exit code under -y: nothing installed, because installing would have meant building here
+WAIT_FOR_BUILDER = 300  # s to wait in place for msa2 after asking it, when no kernel is among the builds
+REPLAN_EVERY = 20  # s between two looks at whether it is done
 
 console = Console()
 
@@ -337,15 +340,10 @@ def engine_bump(yes: bool, build_locally: bool) -> None:
 
 
 # ── pre-built? (between consent and install) ──────────────────────────────────
-def plan():
-    """What installing the pulled commit would cost this machine — root's `plan` verb: an eval and a
-    dry-run against the substituters, no build. None when it cannot say (an older root half without
-    the verb, an eval that fails): the install then proceeds and renders the real verdict itself."""
-    spin = Spinner("dots", style="cyan")
-    with Live(row_panel(spin, "working out what this update needs… (evaluating — a minute or two here)",
-                        "nixsurfer", "cyan"),
-              console=console, refresh_per_second=12.5, transient=True):
-        rc, out, _ = priv("plan")
+def _plan_once():
+    """One call of root's `plan` verb, parsed. None when it cannot say (an older root half without
+    the verb, an eval that fails)."""
+    rc, out, _ = priv("plan")
     counts = _tokens(out, "PLAN")
     if rc != 0 or not counts or len(counts[0]) < 3 or not all(c.isdigit() for c in counts[0][:3]):
         return None
@@ -354,6 +352,16 @@ def plan():
             "names": [f[0] for f in _tokens(out, "REAL") if f],
             "down": [f[0] for f in _tokens(out, "CACHE") if len(f) >= 2 and f[1] != "up"],
             "poke": next((f[0] for f in _tokens(out, "POKE") if f), "")}
+
+
+def plan():
+    """What installing the pulled commit would cost this machine — an eval and a dry-run against the
+    substituters, no build. On None the install proceeds and renders the real verdict itself."""
+    spin = Spinner("dots", style="cyan")
+    with Live(row_panel(spin, "working out what this update needs… (evaluating — a minute or two here)",
+                        "nixsurfer", "cyan"),
+              console=console, refresh_per_second=12.5, transient=True):
+        return _plan_once()
 
 
 def summon(url: str) -> bool:
@@ -368,14 +376,46 @@ def summon(url: str) -> bool:
         return False
 
 
+def wait_for_builder():
+    """After asking: re-run `plan` until nothing real is left to build, or WAIT_FOR_BUILDER has
+    passed. Returns the last plan it got (None if it got none). This machine learns that msa2 is done
+    from the substituters themselves, and it remembers a miss for 60 s (narinfo-cache-negative-ttl),
+    so the news can be a minute old — which is why the cap is minutes, not the seconds msa2 needs."""
+    spin = Spinner("dots", style="cyan")
+    t0 = time.monotonic()
+    last = None
+    with Live(console=console, refresh_per_second=8, transient=True) as live:
+        while True:
+            left = WAIT_FOR_BUILDER - (time.monotonic() - t0)
+            if left <= 0:
+                return last
+            pause_until = time.monotonic() + min(REPLAN_EVERY, left)
+            while time.monotonic() < pause_until:
+                live.update(row_panel(spin, f"waiting for msa2 to build it… {_dur(time.monotonic() - t0)} "
+                                            f"(up to {_dur(WAIT_FOR_BUILDER)})", "nixsurfer", "cyan"))
+                time.sleep(0.25)
+            p = _plan_once()
+            if p is not None:
+                last = p
+                if p["real"] == 0:
+                    return p
+
+
 def preflight(yes: bool, build_locally: bool) -> None:
     """Is this update pre-built? Returns to let the install run, or exits. (ADR-0025.)
 
     The estate cache is what keeps a Surface-kernel week from being ~3 h of compiling on this tablet
     (ADR-0020), and msa2 fills it only when asked. So a commit can reach main with nothing built —
-    and until this existed, the way to find out was to consent and watch the build row say linux.
-    Now the cost is stated first, and the default is to ask the builder and come back: a compile
-    here is still one keypress away, it is just never the thing that happens by itself."""
+    since Renovate merges again (ADR-0015, Revision 2026-10-05), that is every Friday's bump — and
+    until this existed, the way to find out was to consent and watch the build row say linux.
+
+    Now the cost is stated first and the builder is asked. What happens next depends on one thing:
+    whether a kernel is among the builds. Without one msa2 needs a minute or two (11 s and 1 m 45 s
+    on 2026-10-05), so the screen waits and then installs — the claude-code pin moves every week
+    and is "not pre-built" every week, and sending someone away over it would be this screen
+    failing to install an update all over again. With a kernel there is nothing to wait for here;
+    it comes back at the next login. Building on this machine stays one keypress, or one flag, away,
+    and is never what happens by itself."""
     p = plan()
     if p is None:
         return
@@ -392,24 +432,38 @@ def preflight(yes: bool, build_locally: bool) -> None:
     if build_locally:
         console.print("  building here anyway [dim](--build-locally)[/]")
         return
-    can_ask = bool(p["poke"]) and not p["down"]
+    kernel = any(re.fullmatch(r"linux-\d[^-]*", n) for n in p["names"])  # the image itself, not its config or initrd
+    asked = bool(p["poke"]) and not p["down"] and summon(p["poke"])
+    if asked and not kernel:
+        console.print(f"  asked msa2 to build it — waiting here, up to {_dur(WAIT_FOR_BUILDER)} "
+                      "[dim](without a kernel it needs a minute or two)[/]")
+        t0 = time.monotonic()
+        q = wait_for_builder()
+        if q is not None and q["real"] == 0:
+            console.print(f"  [green]pre-built now[/] [dim]— after {_dur(time.monotonic() - t0)} · "
+                          f"{q['fetch']} to download · {q['local']} small local builds[/]")
+            return
+    if asked and kernel:
+        state = "msa2 has been asked to build it. A kernel takes it a while, so this does not wait"
+    elif asked:
+        state = "msa2 has been asked and has not finished yet"
+    elif p["down"]:
+        state = "there is nobody to ask while the estate cache is out of reach"
+    elif p["poke"]:
+        state = "the builder did not answer"
+    else:
+        state = "no builder is configured to ask"
     if yes:
         # -y consented to installing an update — not to hours of compiling at throttle temperature.
-        asked = can_ask and summon(p["poke"])
-        console.print(box(("msa2 has been asked to build it. " if asked else "") +
-                          "Nothing installed: -y installs a pre-built update and starts no build here.\n"
+        console.print(box(f"{state}.\nNothing installed: -y installs a pre-built update and starts no build here.\n"
                           "[dim]re-run once the cache has it, or add --build-locally to build on this machine[/]",
                           "nixsurfer", "yellow"))
         bye(NOT_PREBUILT)
-    if can_ask and confirm("  Ask msa2 to build it, and install it at the next login?", default=True):
-        if summon(p["poke"]):
-            console.print(box("asked — msa2 is building it. It'll be offered again next login "
-                              "[dim](or run nixsurfer-update once it is done)[/]", "nixsurfer", "cyan"))
-            bye(0)
-        console.print("  [yellow]the builder did not answer[/]")
-    if confirm("  Build it here now?", default=False):
+    console.print(box(f"{state}.\nIt'll be offered again next login"
+                      + (" [dim](or run nixsurfer-update once msa2 is done)[/]" if asked else ""),
+                      "nixsurfer", "cyan" if asked else "yellow"))
+    if confirm("  Build it here instead?", default=False):
         return
-    console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
     bye(0)
 
 

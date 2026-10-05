@@ -86,17 +86,22 @@ ends without saying how.
    `allowSubstitutes = false` or `preferLocalBuild` (a unit file, an `/etc` entry, a buildEnv, a
    fetch) is built here on every update, cache or no cache; anything else is something the
    cache did not have. No real builds ⇒ the install proceeds with one dim line. Otherwise the
-   screen names them (kernel first) and says why — cache out of reach, or not built — and the
-   **default is to wait**: ask the builder, install at the next login. Building here stays
-   one keypress away. The eval is not paid twice; `apply` finds it in the eval cache.
+   screen names them (kernel first), says why — cache out of reach, or not built — and **asks
+   the builder**. What follows turns on one thing, whether a kernel is among the builds.
+   Without one, msa2 needs a minute or two, so the screen **waits in place** (up to five
+   minutes) and then installs. With one there is nothing to wait for here, and the update is
+   offered again at the next login. Building on the tablet stays one keypress away and is never
+   what happens by itself. The eval is not paid twice; `apply` finds it in the eval cache.
 3. **The tablet may summon the builder.** `defaults.builderPoke` is the mesh-only topic the
-   runbook already documents for hand-landed commits; the user half POSTs to it when the user
-   says so. No credential — reaching the topic is the permission, and a summon builds what is
+   runbook already documents for hand-landed commits; the user half POSTs to it once the user
+   has consented to an install that turns out not to be pre-built. No credential — reaching
+   the topic is the permission, and a summon builds what is
    on `main`, nothing the tablet supplies. Proven 2026-10-05: a poke from nixsurfer at
    17:29:19 UTC, msa2 building at 17:29:22, built and rooted at 17:31:07.
 4. **`-y` installs a pre-built update only.** It consents to an install, not to hours of
-   compiling; on a cold cache it summons the builder, installs nothing and exits **3**.
-   `--build-locally` says the other thing out loud.
+   compiling. On a cold cache it summons the builder and waits as the screen does; if the
+   update is still not pre-built it installs nothing and exits **3**. `--build-locally` says
+   the other thing out loud.
 5. **Flatpaks on both apply paths**, still after the ledger, still unable to fail anything.
    What it did is printed (`Flatpaks: 2 updated — …` / `already current` / `update FAILED`) and,
    when a ref moved, ledgered as `flatpaks-updated`.
@@ -116,19 +121,23 @@ ends without saying how.
 ## Consequences
 
 - **A bump nobody merged, and a commit nobody built, are both on the screen** — which is what
-  ADR-0015's revisions assumed and did not have. This does not decide *who merges*: msa2 as the
-  merger stays the plan of record, in manamesh. It makes the wait visible until then and
-  harmless after a hand-merge.
-- **An update that is not pre-built costs one login of latency instead of three hours of
-  heat.** Off the mesh there is nobody to ask, and the question is only whether to build here.
+  ADR-0015's revisions assumed and did not have. This did not decide *who merges*; ADR-0015's
+  evening Revision did, the same day, and it is Renovate again. What this ADR contributes to
+  that is the reason it became safe: an unbuilt rev on `main` is a wait, not a compile.
+- **An update that is not pre-built costs a few minutes' wait — on a kernel week, one login
+  of latency — instead of three hours of heat.** Off the mesh there is nobody to ask, and the
+  question is only whether to build here.
 - **ADR-0020's "never a gate" becomes "never a dependency, and a gate you can walk through".**
   The cache still cannot block an update. By default the tablet now waits for it.
 - **`-y` changes for its callers.** An agent that merges and immediately runs
-  `nixsurfer-update -y` gets exit 3 and a builder already summoned, instead of a compile it did
-  not ask for. Re-running a few minutes later is the whole remedy.
+  `nixsurfer-update -y` gets a builder summoned and waited for, then the install — instead of a
+  compile it did not ask for. Exit 3 is what is left for a kernel week and for a builder that
+  does not answer.
 - **The classification names small things too.** A claude-code pin is "1 package would be built
-  here" until msa2 has built it — seconds of patchelf, flagged the same as a kernel. The names
-  are shown so a person can tell; `--build-locally` is for the caller who already has.
+  here" until msa2 has built it — seconds of patchelf, classified the same as a kernel. That is
+  why the screen waits for msa2 instead of sending anyone away over it, and why only the kernel
+  image's own name decides whether waiting is worth it. The names are shown so a person can
+  tell; `--build-locally` is for the caller who already has.
 - **The engine knows one estate URL** (`builderPoke`). It is a default like the repo URLs
   beside it, `""` turns it off, and nothing depends on it answering.
 - **It first works for the update after the one that ships it** (ADR-0018's caveat): the
@@ -147,10 +156,12 @@ ends without saying how.
 - **Keep the gate at the merge only** (ADR-0015, Revision 2026-09-26). It protects nothing
   until the merger exists, and it never protects a hand-landed commit or a login off the mesh.
   The two are complements; this is the half that lives in this repo.
-- **Restore Renovate's automerge now that the tablet declines to compile.** It would close the
-  merge gap today with no new credential anywhere: bumps land Friday, the first login summons
-  msa2, the second installs. It also reverses "msa2 is the only merger" (Daniel, 2026-09-26)
-  and puts a rev on `main` before anything has built it. His call, not made here.
+- **Restore Renovate's automerge now that the tablet declines to compile.** Not an alternative
+  any more: Daniel took it the same evening (ADR-0015, Revision 2026-10-05). It closes the merge
+  gap with no new credential anywhere, reverses "msa2 is the only merger" (2026-09-26), and
+  puts a rev on `main` before anything has built it. It is also what turned "ask and come
+  back" in point 2 into "ask and wait": with automerge the cold cache is every Friday's normal
+  case, not a hand-merge's exception.
 - **Summon from `check`, before consent**, the moment `main` is ahead. It would save the login
   of latency on most weeks. Rejected for now: it is a network side effect ahead of consent on
   every login of an out-of-date machine, and ADR-0003 keeps that stage read-only.

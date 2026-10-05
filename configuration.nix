@@ -574,9 +574,9 @@
   # checks.claude-code in flake.nix is what makes moving this pin unattended safe at all: `nix flake
   # check` BUILDS this package, so a version bumped without its digest (a failed task, a release with
   # no linux-x64 yet) fails the PR gate instead of the device — the engine check's bargain (ADR-0018),
-  # applied to a pin. Since 2026-09-26 the merge itself is no longer Renovate's (ADR-0015 §Revision):
-  # what reaches this machine gets built on msa2 first, so the PR waits for a merger rather than
-  # self-merging on green.
+  # applied to a pin. Renovate merges it on green — again, since 2026-10-05; for nine days before that
+  # the PR waited for a hand, to keep an unbuilt rev off this machine's CPU. That job is the engine's
+  # now: it asks whether an update is pre-built before it builds anything (ADR-0015 §Revision, ADR-0025).
   # By hand, when Friday is too far away, the first choice is the workflow's `ignore-schedule`
   # dispatch — it performs this same rewrite through the same allowlisted command. Without GitHub:
   #   v=$(curl -fsSL https://registry.npmjs.org/@anthropic-ai/claude-code/latest | jq -r .version)

@@ -61,8 +61,9 @@ There is **no unattended daemon**. At every login a terminal opens and runs
    **waiting upstream**: updates that are open on a branch and not on `main`,
 4. if there's a new commit, asks **"Install now? [Y/n]"**,
 5. on yes, works out what the install would cost (`plan`). Pre-built: it goes ahead. **Not
-   pre-built**: it names what would be built on the tablet and offers to ask msa2 to build it
-   and install at the next login (the default), or to build here anyway,
+   pre-built**: it names what would be built on the tablet and asks msa2 to build it. Without a
+   kernel among them it waits the few minutes that takes and then installs; with one, the update
+   is offered again at the next login. Building here anyway stays one keypress away,
 6. builds once, then activates the built result directly (`switch`, or `boot`+reboot when the
    kernel or its module tree changed — a new initrd alone is not a reboot), self-rolling-back a
    failed activation — then updates the Flatpaks,
@@ -82,12 +83,13 @@ guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 consent on the command line instead of at the prompt, so it needs no terminal at all — an SSH
 session, or an agent that reads its output — and grants nothing new. It installs but never reboots: a staged kernel is reported and the reboot
 stays a person's. It installs a **pre-built** update only: if installing would mean building on the
-tablet, it summons the builder, installs nothing and exits **3** — re-run it a few minutes later, or
-pass `--build-locally` to build here on purpose. The login terminal never passes `-y`.
+tablet, it summons the builder and, unless a kernel is involved, waits up to five minutes for it. If the
+update still is not pre-built it installs nothing and exits **3**; `--build-locally` builds here on
+purpose. The login terminal never passes `-y`.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
-`flake.lock` and opens a PR (ADR-0015), and the next login offers whatever is on `main` like any other
-commit. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
+`flake.lock`, opens a PR and merges it once its check is green (ADR-0015), and the next login offers
+whatever is on `main` like any other commit. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
 missed weeks instead of promising a cadence it cannot observe. The same producer keeps `claude-code`
 pinned ahead of nixpkgs: a custom manager bumps the version marker in `configuration.nix`, a post-upgrade
 task rewrites its digest, and `flake check` builds the pin before the PR can merge. Renovate's window is
@@ -99,14 +101,15 @@ nothing but the weekly bump moves `flake.lock`, and a NixOS release migration st
 Renovate classifies it. An out-of-band bump is the `renovate` workflow dispatched with
 **`ignore-schedule`**.
 
-**Who merges** (ADR-0015 §Revision). Renovate opens the bump and does not merge it: what reaches this
-machine should have been built first, and a full build of the closure is a stronger gate than `flake
-check`, which only evaluates the config and builds `checks.*`. **Today the merge is a hand** on a green
-PR — and the login terminal's *waiting upstream* box is where that wait shows (ADR-0025). msa2 becoming
-the merger — watch the branch, build it, merge it on green and leave it alone on failure — is the next
-step and lives in manamesh (`docs/tasks/nixsurfer-build-gates-merge.md`). There is deliberately **no
-automatic deadline**: msa2 is to be the only merger, so a build that fails stays unmerged, and an msa2
-outage delays a bump instead of landing it unbuilt.
+**Who merges** (ADR-0015, Revision 2026-10-05). **Renovate does, on a green `flake check`** — the lock
+bump first, then the claude-code pin, one branch per run, so both are normally on `main` by Friday
+evening. It did not for nine days (2026-09-26 to 10-05): a merge at an unpredictable hour meant an
+uncached login, and an uncached login meant a kernel compile on the tablet. The engine now asks before
+it builds (ADR-0025), so that reason is gone. A NixOS release migration and a claude-code major are
+still opened and left for a hand. Whatever fails its check stays open — and shows in the login
+terminal's *waiting upstream* box, which is the only place such a wait was ever going to be noticed.
+msa2 as the merger (manamesh `docs/tasks/nixsurfer-build-gates-merge.md`) would still be the stronger
+gate — nothing on `main` that has not been built — but it is no longer what an update waits for.
 
 **Who builds** (ADR-0020, ADR-0025). The estate cache (manamesh ADR-0060) is what turns a Surface-kernel
 week from ~3 h of compiling on the tablet into a signed download. But msa2 builds **when it is
@@ -117,11 +120,13 @@ commit that lands here is *not* pre-built until someone asks:
 curl -d go https://ntfy.manamesh.org/manamesh-builders   # any mesh peer; msa2 builds the tip of main
 ```
 
-The engine asks for you. When an install is not pre-built it says so *before* building, offers to
-summon the builder and come back at the next login, and `nixsurfer-update -y` does exactly that. A
-hand-merge followed by a login is therefore safe: the worst case is one login of delay, not a kernel
-compile. Off-mesh there is nobody to ask and the only question is whether to build here — the cache
-accelerates the device and is never a dependency.
+The engine asks for you. Renovate's Friday merge lands after msa2's one clock, so the first login
+after it finds the cache cold *every week* — the claude-code pin alone is a real build. So when an
+install is not pre-built the engine says so *before* building and summons the builder; unless a kernel
+is among the builds it then waits the minute or two msa2 needs and installs in the same login. A kernel
+week is offered again at the next login (or run `nixsurfer-update` once msa2 is done). Either way the
+worst case is a delay, not a kernel compile. Off-mesh there is nobody to ask and the only question is
+whether to build here — the cache accelerates the device and is never a dependency.
 
 **Flatpak apps** (today just the Bambu slicer — **ADR-0024**) are declared in `modules/flatpak.nix` but
 delivered by Flathub: `main` decides *which* apps exist, Flathub decides their version. The reconcile
