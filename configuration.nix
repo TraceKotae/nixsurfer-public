@@ -595,7 +595,7 @@
     })
   ];
 
-  # --- Claude Code: auto permission mode, declared rather than clicked ------
+  # --- Claude Code: bypass permission mode, declared rather than clicked ----
   # ~/.claude/settings.json is Claude's OWN file — it rewrites it whenever /config changes, and it
   # appends to settings.local.json every time a permission is granted — so Nix cannot own either
   # without the two fighting over the same path. /etc/claude-code/managed-settings.json is the
@@ -603,12 +603,36 @@
   # Claude behaves and have it survive. Being the policy tier also means user and project settings
   # cannot override it: fine for a single-user tablet, but there is no per-project opt-out.
   #
-  # "auto" is not a blanket bypass (that is bypassPermissions) — it routes each tool call through a
-  # classifier and still stops for destructive or security-sensitive ones. It replaces the pile of
-  # hand-approved rules that otherwise accretes in settings.local.json one prompt at a time.
+  # The mode is bypassPermissions: a tool call runs — no prompt, and no classifier. This block
+  # declared "auto" first (2026-09-20), for the classifier: a second model that reviews each call
+  # and still stops a destructive or security-sensitive one. On an admin station it is aimed at
+  # the job. The nine denials in this machine's transcripts (2026-09-27 to 10-04, every one in a
+  # manamesh session) read [Remote Shell Writes], [Secret-Store Writes], [Production Reads],
+  # [Permission Grant], [Credential Materialization], or give no reason at all — which is a list
+  # of what this machine is for (ADR-0022). And the review is a round-trip carrying part of the
+  # transcript before a shell command may run, a cost in tokens Daniel found too high. Removing
+  # the key would not leave auto, either: from 2.1.283 it is Claude's built-in starting mode, so
+  # the alternative has to be declared.
+  #
+  # What
+  # goes is the one guard that did not need Daniel watching. Anthropic documents this mode for
+  # isolated environments and says it "offers no protection against prompt injection or
+  # unintended actions"; this machine is not isolated, and it holds tokens whose merge is a
+  # deploy. A session that is mistaken, or steered by something it read, now runs its command.
+  # Little still asks in every mode — an explicit `ask` rule, an rm aimed at a critical path.
+  #
+  # Only this tier, the user tier or a flag can grant the mode: Claude ignores it from a project's
+  # own settings, so a cloned repo cannot hand itself this. The flag is also the opt-out, because
+  # it outranks this default — `claude --permission-mode auto` for a session over an unfamiliar
+  # repo or untrusted input, or Shift+Tab to leave the mode mid-session. And Claude refuses the
+  # mode as root: `sudo claude` exits at once here. Nothing on this machine runs it that way.
   environment.etc."claude-code/managed-settings.json".text = builtins.toJSON {
-    permissions.defaultMode = "auto";
-    skipAutoPermissionPrompt = true; # skip the one-time auto-mode opt-in dialog
+    permissions.defaultMode = "bypassPermissions";
+    # The warning Claude shows once before it enters this mode. Accepting it by hand writes this
+    # same key into ~/.claude/settings.json; declared, so a fresh install does not stop at it. The
+    # pinned bundle reads it from the user, local, flag and policy tiers — never a project's.
+    skipDangerousModePermissionPrompt = true;
+    skipAutoPermissionPrompt = true; # entering auto by hand shows no notice: the opt-out stays free
     # Auto-memory writes facts into a per-project store the agent reads back as truth in later
     # sessions. manamesh's working agreements refuse that on purpose — "the repo is the only
     # memory", because a remembered port or subnet outlives the change that moved it — and this
@@ -624,6 +648,12 @@
   # Session resuming has no settings key — it is CLI-only (`--continue` takes the most recent
   # conversation in the current directory, `--resume` opens a picker). Deliberately a separate
   # alias rather than a wrapper around `claude` itself, so starting a fresh session stays easy.
+  #
+  # A resumed conversation does not simply take the declared mode above. One that ended in auto
+  # comes back in auto — so every conversation from before the switch to bypass stays there until
+  # it is resumed once with `ccr --permission-mode bypassPermissions` (the flag outranks the
+  # restore). One that ended in bypass, plan or manual comes back in the declared mode. The alias
+  # deliberately carries no mode flag: it would also override a session put in auto on purpose.
   environment.shellAliases.ccr = "claude --continue";
 
   # Initial install version. Do NOT change after install. Keep in sync with nixpkgs (26.05).
