@@ -42,8 +42,11 @@ on:
   schedule:
     - cron: "17 6 * * 5" # Fri, first chance to open the weekly bump (~11:20 UTC once GitHub delivers it)
     - cron: "17 8 * * 5" # Fri, second chance — independent of the first, both land inside the whole-Friday window
-    - cron: "17 9 * * *" # daily — dependency dashboard + unscheduled deps (the action pins). Never bumps the
-                         #         lock or the claude-code pin: those two are Friday-only in renovate.json.
+    - cron: "17 9 * * *" # daily — dependency dashboard + unscheduled deps (the action pins). Never OPENS the
+                         #         lock bump or the claude-code pin: those two are Friday-only in renovate.json.
+                         #         It does MOVE a claude-code PR that is already open (Renovate updates an
+                         #         existing branch off-schedule): #64 went 2.1.287 → .288 → .289 over the
+                         #         weekend of 2026-10-03 while it waited to be merged.
 
 permissions:
   contents: read

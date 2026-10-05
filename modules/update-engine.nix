@@ -5,18 +5,21 @@
 # nixosConfiguration eval:
 #   • nixsurfer-update       — USER-facing Python/Rich orchestrator (modules/nixsurfer-update.py),
 #                              autostarted at every Plasma login and runnable by hand. Owns the UX:
-#                              a 10s boot-settle countdown, a network gate, the consent prompt, the
-#                              post-consent engine self-bump (relaunches itself into a changed
-#                              engine via --resume-apply), a live build view (progress bar +
+#                              a 10s boot-settle countdown, a network gate, what is waiting UPSTREAM
+#                              of main (ADR-0025), the consent prompt, the post-consent engine
+#                              self-bump (relaunches itself into a changed engine via --resume-apply),
+#                              the pre-built question (`plan`: ask the builder and come back, or
+#                              build here — ADR-0025), a live build view (progress bar +
 #                              download/compile stats parsed from the internal-json feed on the
 #                              wrapper's stdout), and a sleep-to-close (no blocking `read`).
 #                              `-y` moves the consent from the prompt to the command line, for a run
 #                              with no terminal (SSH, an agent); the login autostart never passes it.
 #                              Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
-#   • nixsurfer-update-priv  — ROOT wrapper (sudo NOPASSWD), verbs check|prepare|apply|reboot,
+#   • nixsurfer-update-priv  — ROOT wrapper (sudo NOPASSWD), verbs check|prepare|plan|apply|reboot|reap,
 #                              doing every privileged step: the git pull with the read-only deploy
 #                              key, the engine self-bump staging (prepare) and hand-over (apply
-#                              step-0), the sleep-inhibited build/activate/rollback (a logind block
+#                              step-0), the dry-run that says what an install would cost (plan),
+#                              the sleep-inhibited build/activate/rollback (a logind block
 #                              lock keeps the tablet awake for the whole apply), and the fleet-logs
 #                              ledger push. Signals the UI via EXIT CODES:
 #                              0 = up to date / switched ok · 2 = kernel staged, reboot pending · 1 = fail.
@@ -34,7 +37,7 @@ let
     inherit pkgs;
     settings = {
       inherit (cfg) workDir configRepoUrl logsRepoUrl branch
-        configKeyFile logsKeyFile strictHostKeyChecking;
+        configKeyFile logsKeyFile strictHostKeyChecking builderPoke;
     };
   };
   inherit (engine) nixsurfer-update nixsurfer-update-priv;
@@ -94,6 +97,15 @@ in {
       type = lib.types.enum [ "yes" "accept-new" ]; default = enginePkgs.defaults.strictHostKeyChecking;
       description = "yes (recommended) with pinned knownHosts; accept-new only if you don't pin.";
     };
+    builderPoke = lib.mkOption {
+      type = lib.types.str; default = enginePkgs.defaults.builderPoke;
+      description = ''
+        URL a mesh peer publishes to when it wants the estate builder to build what is on the
+        config branch (manamesh docs/runbook-nixcache.md). The builder is summoned, never polled,
+        so this is how a commit nobody announced gets pre-built. The user half asks it on the
+        user's say-so when `plan` finds an update that is not pre-built. "" = nothing to ask.
+      '';
+    };
     terminal = lib.mkOption {
       type = lib.types.str; default = "${pkgs.kitty}/bin/kitty --start-as=fullscreen --";
       description = ''
@@ -144,7 +156,7 @@ in {
       };
     };
 
-    # EXACT-ARGV NOPASSWD: daniel may run only these four argvs, nothing else (no wildcard ⇒ no
+    # EXACT-ARGV NOPASSWD: daniel may run only these six argvs, nothing else (no wildcard ⇒ no
     # arbitrary-arg escalation). Stable /run/current-system/sw path, not a churny /nix/store one.
     security.sudo.extraRules = [
       {
@@ -152,6 +164,7 @@ in {
         commands = [
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv check";   options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv prepare"; options = [ "NOPASSWD" ]; }
+          { command = "/run/current-system/sw/bin/nixsurfer-update-priv plan";    options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv apply";   options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv reboot";  options = [ "NOPASSWD" ]; }
           { command = "/run/current-system/sw/bin/nixsurfer-update-priv reap";    options = [ "NOPASSWD" ]; }

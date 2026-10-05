@@ -54,13 +54,24 @@ There is **no unattended daemon**. At every login a terminal opens and runs
 `nixsurfer-login`:
 
 1. waits for the network (≤5 min),
-2. `git pull`s this repo (read-only key) into `/var/lib/nixsurfer/repo`,
+2. `git pull`s this repo (read-only key) into `/var/lib/nixsurfer/repo` — and, on the same
+   connection, the branches Renovate parks its updates on,
 3. does a **cheap** check — compares the pulled commit to the running
-   `system.configurationRevision` (no `nix eval` before you consent),
+   `system.configurationRevision` (no `nix eval` before you consent) — and shows what is
+   **waiting upstream**: updates that are open on a branch and not on `main`,
 4. if there's a new commit, asks **"Install now? [Y/n]"**,
-5. on yes: builds once, then activates the built result directly (`switch`, or `boot`+reboot
-   for a kernel change), self-rolling-back a failed activation,
-6. writes the outcome (and an up-to-date heartbeat) to the separate **`fleet-logs`** repo.
+5. on yes, works out what the install would cost (`plan`). Pre-built: it goes ahead. **Not
+   pre-built**: it names what would be built on the tablet and offers to ask msa2 to build it
+   and install at the next login (the default), or to build here anyway,
+6. builds once, then activates the built result directly (`switch`, or `boot`+reboot when the
+   kernel or its module tree changed — a new initrd alone is not a reboot), self-rolling-back a
+   failed activation — then updates the Flatpaks,
+7. writes the outcome (and an up-to-date heartbeat) to the separate **`fleet-logs`** repo. No
+   run ends without a line there: one that is cut off is recorded as `interrupted`.
+
+Steps 3 and 5 are **ADR-0025**: an update crosses four stages on its way here — opened, merged,
+built, installed — and until 2026-10-05 this screen could see only the second. It said
+"already up to date" over a bump that had been open for a day.
 
 The admin's whole control surface is *"what's on `main`."* Push a commit → it's offered at the
 next login. Privilege is one passwordless wrapper (`sudo nixsurfer-update check|apply`); the
@@ -70,7 +81,9 @@ guardrail), and only a separate, write-scoped key can append to `fleet-logs`.
 **By hand**, `nixsurfer-update` runs the same flow in any terminal. `nixsurfer-update -y` gives the
 consent on the command line instead of at the prompt, so it needs no terminal at all — an SSH
 session, or an agent that reads its output — and grants nothing new. It installs but never reboots: a staged kernel is reported and the reboot
-stays a person's. The login terminal never passes `-y`.
+stays a person's. It installs a **pre-built** update only: if installing would mean building on the
+tablet, it summons the builder, installs nothing and exits **3** — re-run it a few minutes later, or
+pass `--build-locally` to build here on purpose. The login terminal never passes `-y`.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock` and opens a PR (ADR-0015), and the next login offers whatever is on `main` like any other
@@ -86,22 +99,36 @@ nothing but the weekly bump moves `flake.lock`, and a NixOS release migration st
 Renovate classifies it. An out-of-band bump is the `renovate` workflow dispatched with
 **`ignore-schedule`**.
 
-**Nothing merges here until it has been built** (ADR-0015 §Revision). Since **ADR-0020** the estate cache
-(manamesh ADR-0060) pre-builds `main`'s toplevel on msa2, so on the mesh even a Surface-kernel bump
-arrives as a signed download instead of an hours-long local compile — and because that build covers the
-whole closure, it is a *stronger* gate than `flake check`, which only evaluates the config and builds
-`checks.*`. So Renovate no longer self-merges on green. **Today the merge is a hand** on a green PR;
-msa2 becoming the merger — watch the branch, build it, merge it on green and leave it alone on failure
-— is the next step, and lives in manamesh. There is deliberately **no automatic deadline**: msa2 is the
-only merger, so a build that fails stays unmerged, and an msa2 outage delays a bump instead of landing
-it unbuilt. Off-mesh a build still proceeds locally exactly as before: the cache accelerates the
-*device*, and gates the *merge*.
+**Who merges** (ADR-0015 §Revision). Renovate opens the bump and does not merge it: what reaches this
+machine should have been built first, and a full build of the closure is a stronger gate than `flake
+check`, which only evaluates the config and builds `checks.*`. **Today the merge is a hand** on a green
+PR — and the login terminal's *waiting upstream* box is where that wait shows (ADR-0025). msa2 becoming
+the merger — watch the branch, build it, merge it on green and leave it alone on failure — is the next
+step and lives in manamesh (`docs/tasks/nixsurfer-build-gates-merge.md`). There is deliberately **no
+automatic deadline**: msa2 is to be the only merger, so a build that fails stays unmerged, and an msa2
+outage delays a bump instead of landing it unbuilt.
+
+**Who builds** (ADR-0020, ADR-0025). The estate cache (manamesh ADR-0060) is what turns a Surface-kernel
+week from ~3 h of compiling on the tablet into a signed download. But msa2 builds **when it is
+summoned, not when `main` moves** — GitHub cannot reach the mesh-only topic that summons it — so a
+commit that lands here is *not* pre-built until someone asks:
+
+```sh
+curl -d go https://ntfy.manamesh.org/manamesh-builders   # any mesh peer; msa2 builds the tip of main
+```
+
+The engine asks for you. When an install is not pre-built it says so *before* building, offers to
+summon the builder and come back at the next login, and `nixsurfer-update -y` does exactly that. A
+hand-merge followed by a login is therefore safe: the worst case is one login of delay, not a kernel
+compile. Off-mesh there is nobody to ask and the only question is whether to build here — the cache
+accelerates the device and is never a dependency.
 
 **Flatpak apps** (today just the Bambu slicer — **ADR-0024**) are declared in `modules/flatpak.nix` but
 delivered by Flathub: `main` decides *which* apps exist, Flathub decides their version. The reconcile
 deliberately never runs inside an activation — an unreachable Flathub would otherwise look like a failed
 activation and roll a good system update back — so a boot timer installs what the repo declares, and the
-engine reconciles and updates right after a successful switch, where a failure can only be a log line.
+engine reconciles and updates after every apply, a live switch and a staged kernel alike (ADR-0025),
+where a failure can only be a log line. What moved is printed and ledgered as `flatpaks-updated`.
 
 Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
 boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —

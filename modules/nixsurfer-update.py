@@ -17,6 +17,16 @@ the self-bump and a readable result. It never reboots: a staged kernel is report
 reboot ends the caller before it can read the outcome. The login terminal never passes it —
 consent there is still the prompt (ADR-0003).
 
+Two things on this screen exist because the update pipeline has stages this machine cannot see
+by comparing its revision to main (ADR-0025):
+  · "waiting upstream" — updates the producer opened on a branch that nobody merged. Without it
+    "up to date" is all this screen can say about them, and said so on 2026-10-03.
+  · "not pre-built" — between consent and install, root's `plan` verb reports what the install
+    would cost. If the estate cache has not built it, the choice is to ask the builder and
+    install at the next login, or to build here; the default is never a silent three-hour
+    compile. -y installs a pre-built update only (exit 3 otherwise); --build-locally says the
+    other thing out loud.
+
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
 """
@@ -35,8 +45,10 @@ import termios
 import threading
 import time
 import tty
+import urllib.request
 
-from rich.console import Console
+from rich.console import Console, Group
+from rich.markup import escape
 from rich.panel import Panel
 from rich.live import Live
 from rich.progress_bar import ProgressBar
@@ -49,6 +61,7 @@ PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
 SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 STALE_DAYS = 14  # two missed weekly bumps; past this the freshness line stops being dim (ADR-0015 §Revision)
+NOT_PREBUILT = 3  # exit code under -y: nothing installed, because installing would have meant building here
 
 console = Console()
 
@@ -208,26 +221,51 @@ def wait_online(timeout: int) -> bool:
     return False
 
 
+def _tokens(out: str, key: str) -> list[list[str]]:
+    """The TAB-separated fields after `key` on each of the root half's STDOUT lines that start with it."""
+    return [f[1:] for f in (ln.split("\t") for ln in out.splitlines()) if f[0] == key]
+
+
 def check():
-    """Returns ('uptodate'|'update'|'error', short_rev, subject)."""
+    """Returns ('uptodate'|'update'|'offline'|'error', short_rev, subject, pending).
+    pending = [(days, subject)]: what the producer has opened on a branch and nobody has merged —
+    the root half's PENDING lines (an older root half prints none)."""
     spin = Spinner("dots", style="cyan")
     with Live(row_panel(spin, "checking for updates…", "nixsurfer", "cyan"),
               console=console, refresh_per_second=12.5, transient=True):
         rc, out, err = priv("check")  # blocks; Live's refresh thread animates the spinner
+    pending = [(int(f[0]), f[2]) for f in _tokens(out, "PENDING") if len(f) >= 3 and f[0].isdigit()]
     if rc == 0:
-        return "uptodate", out.strip().split()[-1] if out.strip() else "", ""
+        return "uptodate", out.strip().split()[-1] if out.strip() else "", "", pending
     if rc == 10:
         line = next((ln for ln in out.splitlines() if ln.startswith("UPDATE-AVAILABLE")), "")
         f = line.split("\t")
-        return "update", (f[1] if len(f) > 1 else "?"), (f[2] if len(f) > 2 else "")
+        return "update", (f[1] if len(f) > 1 else "?"), (f[2] if len(f) > 2 else ""), pending
     # Neither up-to-date nor an update → offline, or a genuine error. Re-test connectivity to tell
     # them apart, so a pulled cable shows a friendly "offline" rather than git's scary
     # "make sure you have the correct access rights and the repository exists".
     if not reachable():
-        return "offline", "", ""
+        return "offline", "", "", []
     for ln in (err.strip().splitlines()[-3:] if err.strip() else []):
         console.print(f"  [dim]{ln}[/]")
-    return "error", "", ""
+    return "error", "", "", []
+
+
+def pending_box(pending) -> Panel:
+    """What is waiting UPSTREAM of main. This machine installs what is on main and nothing else, so
+    an update that was opened and never merged is invisible to the revision compare: on 2026-10-03
+    this screen said "already up to date" one day into a lock bump sitting on its branch."""
+    n = len(pending)
+    rows = Table.grid(padding=(0, 2))
+    rows.add_column(justify="right", style="dim")
+    rows.add_column()
+    for days, subject in pending:
+        rows.add_row("today" if days == 0 else f"{days}d", Text(subject))
+    head = Text.from_markup(
+        f"[bold]{n} update{'s' if n != 1 else ''} waiting on a branch — not on main[/]\n"
+        "[dim]this machine installs what is on main, so nothing here arrives until it is merged[/]")
+    return Panel(Group(head, rows), title="[bold]waiting upstream[/]", title_align="left",
+                 border_style="yellow", padding=(0, 1))
 
 
 def _human_size(n: int) -> str:
@@ -267,13 +305,13 @@ def reap_trash() -> None:
                       "nextcloud", "cyan"))
 
 
-def engine_bump(yes: bool) -> None:
+def engine_bump(yes: bool, build_locally: bool) -> None:
     """Self-update, stage 1 (UI half; ADR-0018). Ask root to `prepare`: when the engine
     files changed in the pulled commit, it builds JUST the engine and stages it; we then
     exec into the staged UI with --resume-apply so THIS run continues under the new code
     (the root half swaps itself at apply step-0). Every failure path falls through to the
-    current engine — the full system build renders the real verdict either way. --yes
-    rides along, so the relaunched UI never stops at a prompt this run already answered."""
+    current engine — the full system build renders the real verdict either way. --yes and
+    --build-locally ride along, so the relaunched UI never asks what this run already answered."""
     spin = Spinner("dots", style="cyan")
     with Live(row_panel(spin, "preparing the update engine… (a changed engine builds first — a few minutes)",
                         "nixsurfer", "cyan"),
@@ -292,9 +330,87 @@ def engine_bump(yes: bool) -> None:
     console.print(box("the update engine itself changed — relaunching into the new version…",
                       "nixsurfer", "cyan"))
     try:
-        os.execv(exe, [exe, "--resume-apply", *(["--yes"] if yes else [])])
+        os.execv(exe, [exe, "--resume-apply", *(["--yes"] if yes else []),
+                       *(["--build-locally"] if build_locally else [])])
     except OSError as exc:
         console.print(Text(f"  engine relaunch failed ({exc}) — continuing with the current engine", style="dim"))
+
+
+# ── pre-built? (between consent and install) ──────────────────────────────────
+def plan():
+    """What installing the pulled commit would cost this machine — root's `plan` verb: an eval and a
+    dry-run against the substituters, no build. None when it cannot say (an older root half without
+    the verb, an eval that fails): the install then proceeds and renders the real verdict itself."""
+    spin = Spinner("dots", style="cyan")
+    with Live(row_panel(spin, "working out what this update needs… (evaluating — a minute or two here)",
+                        "nixsurfer", "cyan"),
+              console=console, refresh_per_second=12.5, transient=True):
+        rc, out, _ = priv("plan")
+    counts = _tokens(out, "PLAN")
+    if rc != 0 or not counts or len(counts[0]) < 3 or not all(c.isdigit() for c in counts[0][:3]):
+        return None
+    fetch, local, real = (int(c) for c in counts[0][:3])
+    return {"fetch": fetch, "local": local, "real": real,
+            "names": [f[0] for f in _tokens(out, "REAL") if f],
+            "down": [f[0] for f in _tokens(out, "CACHE") if len(f) >= 2 and f[1] != "up"],
+            "poke": next((f[0] for f in _tokens(out, "POKE") if f), "")}
+
+
+def summon(url: str) -> bool:
+    """Ask the estate builder to build what is on main: one POST to a mesh-only topic (manamesh
+    docs/runbook-nixcache.md, "the poke"). No credential — reaching the topic is the permission."""
+    try:
+        req = urllib.request.Request(url, data=f"{socket.gethostname()}: update not pre-built".encode(),
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            return 200 <= resp.status < 300
+    except (OSError, ValueError):
+        return False
+
+
+def preflight(yes: bool, build_locally: bool) -> None:
+    """Is this update pre-built? Returns to let the install run, or exits. (ADR-0025.)
+
+    The estate cache is what keeps a Surface-kernel week from being ~3 h of compiling on this tablet
+    (ADR-0020), and msa2 fills it only when asked. So a commit can reach main with nothing built —
+    and until this existed, the way to find out was to consent and watch the build row say linux.
+    Now the cost is stated first, and the default is to ask the builder and come back: a compile
+    here is still one keypress away, it is just never the thing that happens by itself."""
+    p = plan()
+    if p is None:
+        return
+    if p["real"] == 0:
+        console.print(f"  [dim]pre-built — {p['fetch']} to download · {p['local']} small local builds · "
+                      "nothing to compile[/]")
+        return
+    names = ", ".join(p["names"][:6]) + (f"  (+{p['real'] - 6} more)" if p["real"] > 6 else "")
+    why = ("the estate cache is out of reach — the mesh is down, or the credential store is closed"
+           if p["down"] else
+           "the estate cache has not built this revision — msa2 builds when it is asked")
+    console.print(box(f"[bold]not pre-built[/] — {p['real']} package{'s' if p['real'] != 1 else ''} would be "
+                      f"BUILT on this machine\n[dim]{escape(names)}[/]\n{why}", "nixsurfer", "yellow"))
+    if build_locally:
+        console.print("  building here anyway [dim](--build-locally)[/]")
+        return
+    can_ask = bool(p["poke"]) and not p["down"]
+    if yes:
+        # -y consented to installing an update — not to hours of compiling at throttle temperature.
+        asked = can_ask and summon(p["poke"])
+        console.print(box(("msa2 has been asked to build it. " if asked else "") +
+                          "Nothing installed: -y installs a pre-built update and starts no build here.\n"
+                          "[dim]re-run once the cache has it, or add --build-locally to build on this machine[/]",
+                          "nixsurfer", "yellow"))
+        bye(NOT_PREBUILT)
+    if can_ask and confirm("  Ask msa2 to build it, and install it at the next login?", default=True):
+        if summon(p["poke"]):
+            console.print(box("asked — msa2 is building it. It'll be offered again next login "
+                              "[dim](or run nixsurfer-update once it is done)[/]", "nixsurfer", "cyan"))
+            bye(0)
+        console.print("  [yellow]the builder did not answer[/]")
+    if confirm("  Build it here now?", default=False):
+        return
+    console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
+    bye(0)
 
 
 # ── build progress (apply) ───────────────────────────────────────────────────
@@ -511,9 +627,10 @@ def apply_update() -> int:
     return rc
 
 
-def run_apply(yes: bool) -> None:
+def run_apply(yes: bool, build_locally: bool) -> None:
     """Post-consent installation + result handling — shared by the normal flow and by
     --resume-apply relaunches from a bumped engine (ADR-0018)."""
+    preflight(yes, build_locally)  # exits unless the install should run now
     console.print("  [dim]sleep stays blocked while the update runs — keep it plugged in, feel free to walk away[/]")
     console.rule("[bold]building & activating[/]")
     rc = apply_update()  # live progress panel fed by the wrapper's internal-json stream
@@ -543,7 +660,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                                  description="Check for and install nixsurfer's system update (ADR-0003).")
     ap.add_argument("-y", "--yes", action="store_true",
                     help="consent up front: install an available update without asking, so no terminal "
-                         "is needed. Never reboots — a staged kernel is reported and the reboot stays yours.")
+                         "is needed. Never reboots — a staged kernel is reported and the reboot stays yours. "
+                         "Installs a PRE-BUILT update only: if installing would mean building here, it asks "
+                         "the estate builder and exits 3.")
+    ap.add_argument("--build-locally", action="store_true",
+                    help="build on this machine when the update is not pre-built (a kernel takes hours here)")
     ap.add_argument("--resume-apply", action="store_true", help=argparse.SUPPRESS)  # the self-bump relaunch
     args, unknown = ap.parse_known_args(argv)
     # The relaunch argv is a cross-version interface, like the wrapper's exit codes (ADR-0018):
@@ -562,7 +683,7 @@ def main() -> None:
         # We are the freshly staged engine, exec'd mid-run by our predecessor (ADR-0018):
         # settle/network/check/consent already happened — continue straight with the install.
         console.print(box("[bold]update engine refreshed[/] — continuing the installation", "nixsurfer", "cyan"))
-        run_apply(args.yes)
+        run_apply(args.yes, args.build_locally)
         return
 
     fl = freshness_line()
@@ -575,11 +696,14 @@ def main() -> None:
 
     reap_trash()  # surface + ledger the Nextcloud desktop-trash cleanup (best-effort, every login)
 
-    status, short, subject = check()
+    status, short, subject, pending = check()
 
     if status == "uptodate":
-        console.print(box(f"[green]✓ already up to date[/]   [dim]{short}[/]", "nixsurfer", "green"))
-        bye(0)
+        # "with main" is the whole claim: what main does not have yet is the box below it.
+        console.print(box(f"[green]✓ up to date with main[/]   [dim]{short}[/]", "nixsurfer", "green"))
+        if pending:
+            console.print(pending_box(pending))
+        bye(0, secs=20 if pending else 5)  # a notice someone has to act on outlasts the 5 s goodbye
     if status == "offline":
         console.print(box("[yellow]offline[/] — can't reach GitHub right now. Skipping; it'll retry next login.",
                           "nixsurfer", "yellow"))
@@ -591,14 +715,16 @@ def main() -> None:
 
     # status == "update"
     console.print(box(f"update available   [bold]{short}[/]\n[dim]{subject}[/]", "nixsurfer", "yellow"))
+    if pending:
+        console.print(pending_box(pending))
     if args.yes:
         console.print("  Install now? [bold cyan]yes[/] [dim](-y)[/]")
     elif not confirm("  Install now?", default=True):
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
         bye(0)
 
-    engine_bump(args.yes)  # may exec into a newer engine, which resumes right above (ADR-0018)
-    run_apply(args.yes)
+    engine_bump(args.yes, args.build_locally)  # may exec into a newer engine, which resumes right above (ADR-0018)
+    run_apply(args.yes, args.build_locally)
 
 
 if __name__ == "__main__":

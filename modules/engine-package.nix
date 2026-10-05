@@ -17,13 +17,18 @@
     configKeyFile = "/etc/nixsurfer/deploy-key";
     logsKeyFile = "/etc/nixsurfer/logs-key";
     strictHostKeyChecking = "yes";
+    # Where a mesh peer asks msa2 to build what is on main (manamesh docs/runbook-nixcache.md, "the
+    # poke"). The estate builder is SUMMONED, never polled, and GitHub cannot reach a mesh-only topic
+    # — so after a merge here nothing starts a build unless someone asks. `plan` hands this URL to the
+    # user half, which asks on the user's say-so. "" = no builder to ask (ADR-0025).
+    builderPoke = "https://ntfy.manamesh.org/manamesh-builders";
   };
 
   mkEngine = { pkgs, settings }: rec {
-    # --- root wrapper: `nixsurfer-update-priv check | prepare | apply | reboot` ------------
+    # --- root wrapper: `nixsurfer-update-priv check | prepare | plan | apply | reboot | reap` ---
     nixsurfer-update-priv = pkgs.writeShellApplication {
       name = "nixsurfer-update-priv";
-      runtimeInputs = with pkgs; [ git openssh jq gnugrep gnused coreutils systemd util-linux ];
+      runtimeInputs = with pkgs; [ git openssh jq gnugrep gnused gawk curl coreutils systemd util-linux ];
       text = ''
         # writeShellApplication sets: set -euo pipefail
         export HOME=/root
@@ -42,10 +47,22 @@
         SSH_CONFIG="ssh -i $KEY_CONFIG -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC"
         SSH_LOGS="ssh -i $KEY_LOGS -o IdentitiesOnly=yes -o StrictHostKeyChecking=$SHKC -o ConnectTimeout=10"
 
-        log() { echo "[nixsurfer-update] $*" >&2; }  # human progress on STDERR; STDOUT = tokens (check/prepare) + the build's json feed (apply)
+        # The user half holds the other end of STDOUT and STDERR. If it dies (a closed window, a
+        # crash), the next write into either pipe is a SIGPIPE, and bash's default answer to that is
+        # to die too — at the first `log` after the build, with nothing activated and nothing
+        # ledgered. Ignored, the write merely fails, and `log`/`say` shrug that off. (The build feed
+        # itself already rides `tee -p`.)
+        trap "" PIPE
+        log() { echo "[nixsurfer-update] $*" >&2 || true; }  # human progress on STDERR; STDOUT = tokens (check/prepare) + the build's json feed (apply)
+        say() { echo "$*" || true; }  # a plain STDOUT line: the UI prints it and KEEPS it (a `log` line is a transient status row)
         gen_num() { readlink /nix/var/nix/profiles/system 2>/dev/null | grep -oE '[0-9]+' | head -1 || echo '?'; }
 
-        # Flatpaks are reconciled and updated HERE, after a live activation — never inside one.
+        # Where the producer parks an update before it is merged (Renovate's branch prefix, ADR-0015).
+        # `check` reads these so the login screen can say what is waiting UPSTREAM of $BRANCH.
+        PENDING_GLOB="renovate/*"
+        POKE_URL="${settings.builderPoke}"
+
+        # Flatpaks are reconciled and updated HERE, after an activation — never inside one.
         # nix-flatpak's reconcile unit is deliberately unhooked from default.target
         # (modules/flatpak.nix, ADR-0024) so an unreachable Flathub can't make switch-to-configuration
         # exit non-zero, which this script reads as a failed activation and answers with a rollback.
@@ -53,13 +70,43 @@
         # pollute the record of a system update that already succeeded; everything here can only log.
         # Same division of labour NixMain draws in `zcli update` — install declaratively, update from
         # the update command — which on this machine is the one attended moment there is (ADR-0003).
+        #
+        # On BOTH apply paths since 2026-10-05 (ADR-0025, amending ADR-0024). It used to run after a live
+        # switch only: a kernel-staging apply exited first, and the boot timer that follows such an
+        # apply installs but never updates. The weekly bump is usually that kind — the first one
+        # after Flatpak landed (2026-09-29) staged a kernel and touched no Flatpak, and a runtime
+        # published on 10-03 then waited for the next live switch. On that path the RUNNING system
+        # is still the old generation — the reconcile below is the old unit's, and an app the new
+        # config adds waits for the boot timer — but `flatpak update` is what was missing, and it
+        # does not care which generation is running.
+        #
+        # What it did is said out loud and, when a ref moved, ledgered: "is the slicer current?" was
+        # a question only `flatpak history` on the device could answer.
+        flatpak_refs() { flatpak --system list --columns=ref,active 2>/dev/null | sort || true; }
         flatpak_sync() { # $1=buildlog
           command -v flatpak >/dev/null 2>&1 || return 0
           log "reconciling and updating Flatpaks…"
+          fp_before=$(flatpak_refs)
           systemctl start flatpak-managed-install.service >>"$1" 2>&1 \
             || log "flatpak reconcile failed — continuing (the boot timer retries)"
-          flatpak --system --noninteractive update >>"$1" 2>&1 \
-            || log "flatpak update failed — continuing"
+          if ! flatpak --system --noninteractive update >>"$1" 2>&1; then
+            log "flatpak update failed — continuing"
+            say "Flatpaks: update FAILED — the system update above is unaffected"
+            return 0
+          fi
+          fp_after=$(flatpak_refs)
+          fp_changed=$(comm -13 <(printf '%s\n' "$fp_before") <(printf '%s\n' "$fp_after") | cut -f1)
+          if [ -z "$fp_changed" ]; then say "Flatpaks: already current"; return 0; fi
+          fp_n=$(printf '%s\n' "$fp_changed" | wc -l)
+          say "Flatpaks: $fp_n updated — $(printf '%s\n' "$fp_changed" | cut -d/ -f1 | sort -u | tr '\n' ' ')"
+          fp_log=$(mktemp /tmp/nixsurfer-flatpak.XXXXXX.log)
+          while IFS= read -r ref; do
+            printf '%s  %s -> %s\n' "$ref" \
+              "$(printf '%s\n' "$fp_before" | awk -F'\t' -v r="$ref" '$1 == r { print $2 }')" \
+              "$(printf '%s\n' "$fp_after" | awk -F'\t' -v r="$ref" '$1 == r { print $2 }')"
+          done <<< "$fp_changed" > "$fp_log"
+          write_ledger flatpaks-updated "$fp_n refs" "$fp_log"
+          rm -f "$fp_log"
         }
 
         clone_if_missing() { # $1=dir $2=url $3=ssh-cmd [$4=branch]
@@ -77,7 +124,12 @@
         }
 
         # Ledger (ADR-0007): append-only, per-host folder, best-effort — never fails the caller.
+        # LEDGER_LOCAL_ONLY=1 commits the entry and leaves the push to the next run (which sends
+        # every queued commit): the mode for an entry written on the way out of a signal, where a
+        # pull+push with retries is a minute nobody is waiting for — or a shutdown it would stall.
+        ledgered=0  # set by every write_ledger call; apply's exit guard reads it
         write_ledger() { # $1=outcome $2=gens $3=logfile(may be /dev/null)
+          ledgered=1
           if ! clone_if_missing "$FLEETLOGS" "${settings.logsRepoUrl}" "$SSH_LOGS"; then
             log "fleet-logs unreachable — skipping ledger (the update result stands)"; return 0
           fi
@@ -109,6 +161,9 @@
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" add "$f"
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" \
               -c user.email=nixsurfer@fleet -c user.name=nixsurfer commit -q -m "$HOST $1 $ts" || true
+            if [ -n "''${LEDGER_LOCAL_ONLY:-}" ]; then
+              log "ledger entry '$1' kept locally — the next run publishes it."; exit 0
+            fi
             # Retry reconcile+push a few times to ride out a transient DNS/network blip. If every
             # attempt fails the entry stays committed locally and the NEXT run republishes it (push
             # $BRANCH sends ALL queued commits) — a blip never strands or wedges the ledger; it
@@ -125,6 +180,52 @@
             [ "$pushed" = 1 ] || log "ledger push failed after retries — kept locally, will publish next run." ) || true
         }
 
+        # No apply ends without a ledger line. Every path that reaches a verdict writes its own; this
+        # is the EXIT guard for the ones that do not. Measured 2026-10-05 with the pipeline below
+        # under a signal sent to its process group: SIGINT survived to the `interrupted` branch,
+        # while SIGTERM (a kill, a shutdown) and SIGHUP (the window closed) ended the script before
+        # any ledger call — which is what the attempt of 2026-09-29 00:23 looks like from the
+        # journal: 22 seconds of apply, then nothing, anywhere. apply's traps turn those signals into
+        # an exit; the guard records `interrupted` for them and `aborted` for an exit that is neither
+        # a signal nor a verdict (a `set -e` death). Local-only: see write_ledger.
+        no_silent_end() {
+          rc=$?
+          trap - EXIT
+          [ "$ledgered" = 1 ] && return 0
+          case "$rc" in
+            129|130|143) why=interrupted ;;
+            *) why=aborted ;;
+          esac
+          log "apply ended without a verdict (exit $rc) — recording '$why'."
+          LEDGER_LOCAL_ONLY=1 write_ledger "$why" "$old_gen->$old_gen" "''${buildlog:-/dev/null}"
+        }
+
+        # What is waiting UPSTREAM of $BRANCH (ADR-0025). The rev compare in
+        # `check` sees one stage of the pipeline — is main ahead of this machine? — and is blind to
+        # the stage before it: an update the producer opened and nobody merged. That is how a login
+        # on 2026-10-03 reported "already up to date" over a lock bump one day old. Still git only,
+        # still no eval (ADR-0003): the branches ride the fetch `check` makes anyway.
+        # STDOUT: one "PENDING<TAB>days<TAB>short-rev<TAB>subject" line per waiting branch, BEFORE the
+        # verdict line — the UI takes the up-to-date rev from the LAST token on STDOUT.
+        #   • waiting  = merging it would still change $BRANCH. Asked of the trees (merge-tree), not
+        #     of ancestry: a squash-merge leaves the branch un-merged by ancestry until Renovate
+        #     prunes it, and would be reported for a day after it landed.
+        #   • relevant = it touches something this machine installs. A CI-only bump (an action pin)
+        #     moves the revision and nothing else, and is not worth a line on the login screen.
+        pending_report() {
+          base_tree=$(git -C "$REPO" rev-parse "origin/$BRANCH^{tree}" 2>/dev/null) || return 0
+          now=$(date -u +%s)
+          while IFS= read -r ref; do
+            merged=$(git -C "$REPO" merge-tree --write-tree "origin/$BRANCH" "$ref" 2>/dev/null | head -n 1) || true
+            [ "$merged" = "$base_tree" ] && continue
+            git -C "$REPO" diff --name-only "origin/$BRANCH...$ref" 2>/dev/null \
+              | grep -qvE '^(\.github/|docs/|README\.md$|renovate\.json$)' || continue
+            ct=$(git -C "$REPO" log -1 --format=%ct "$ref" 2>/dev/null) || continue
+            printf 'PENDING\t%s\t%s\t%s\n' "$(( (now - ct) / 86400 ))" \
+              "$(git -C "$REPO" rev-parse --short "$ref")" "$(git -C "$REPO" log -1 --format=%s "$ref")"
+          done < <(git -C "$REPO" for-each-ref --format='%(refname)' "refs/remotes/origin/''${PENDING_GLOB%\*}")
+        }
+
         # =====================================================================================
         cmd="''${1:-}"
         case "$cmd" in
@@ -132,7 +233,13 @@
             # Cheap pre-consent check — git rev only, NO eval (ADR-0003). Root pulls; the user holds no key.
             clone_if_missing "$REPO" "${settings.configRepoUrl}" "$SSH_CONFIG" "$BRANCH" \
               || { log "config clone failed (offline?)"; exit 2; }
+            # One connection fetches $BRANCH and whatever the producer has parked beside it; --prune
+            # drops a parked branch the moment it is gone upstream. The clone is single-branch, so the
+            # second refspec is spelled out — and if a remote ever refuses it, $BRANCH alone still
+            # answers the question this verb exists for.
             GIT_SSH_COMMAND="$SSH_CONFIG" git -C "$REPO" fetch -q --prune origin "$BRANCH" \
+                "+refs/heads/$PENDING_GLOB:refs/remotes/origin/$PENDING_GLOB" 2>/dev/null \
+              || GIT_SSH_COMMAND="$SSH_CONFIG" git -C "$REPO" fetch -q --prune origin "$BRANCH" \
               || { log "fetch failed (offline?)"; exit 2; }
             git -C "$REPO" checkout -q "$BRANCH" 2>/dev/null \
               || git -C "$REPO" checkout -q -b "$BRANCH" "origin/$BRANCH"
@@ -142,6 +249,8 @@
             short=$(git -C "$REPO" rev-parse --short HEAD)
             subject=$(git -C "$REPO" log -1 --pretty=%s)
             running=$(nixos-version --json | jq -r '.configurationRevision // empty')
+
+            pending_report || true   # advisory: never decides the verdict below
 
             if [ -n "$running" ] && [ "$head" = "$running" ]; then
               g=$(gen_num); write_ledger uptodate "$g->$g" /dev/null   # heartbeat / proof-of-life
@@ -173,6 +282,63 @@
             fi
             log "engine build failed — this run continues on the current engine"
             exit 1
+            ;;
+
+          plan)
+            # What would installing the pulled commit COST this machine? (ADR-0025.) Post-consent,
+            # like everything that evaluates (ADR-0003); it asks the substituters and builds
+            # nothing. The eval is not paid twice — apply's `nix build` of the same attribute finds
+            # it in the eval cache (measured: a second `plan` of the same commit returns at once).
+            #
+            # Why it exists: the estate cache is the only thing between this tablet and a ~3 h
+            # Surface-kernel compile (ADR-0020), and msa2 fills it only when SUMMONED. A commit that
+            # reaches main with nobody asking for a build is therefore a local compile at the next
+            # consent — and apply used to find that out by starting it.
+            # STDOUT, in any order, advisory (a failure exits nonzero and the UI simply proceeds —
+            # apply renders the real verdict either way):
+            #   PLAN<TAB>fetch<TAB>local<TAB>real   paths to download · trivial local builds · real builds
+            #   REAL<TAB>name                       one per real build, kernel first, at most 12
+            #   CACHE<TAB>url<TAB>up|down           every substituter that is not cache.nixos.org
+            #   POKE<TAB>url                        where the builder can be asked (if configured)
+            # "local" is nixpkgs' own word for it: a derivation marked allowSubstitutes=false or
+            # preferLocalBuild — a unit file, an /etc entry, a buildEnv, a fetch — is built here on
+            # EVERY update, cache or no cache (358 of them on 2026-09-29, in an update that
+            # substituted all 1545 real paths). What is left over is what the cache did not have.
+            cd "$WORK" || exit 1
+            ATTR="$REPO#nixosConfigurations.$HOST.config.system.build.toplevel"
+            planlog=$(mktemp /tmp/nixsurfer-plan.XXXXXX.log)
+            if ! nix build "$ATTR" --dry-run >/dev/null 2>"$planlog"; then
+              tail -n 4 "$planlog" >&2 || true
+              rm -f "$planlog"; exit 1
+            fi
+            sections='/will be built:$/ { s = "b"; next } /will be fetched/ { s = "f"; next }'
+            mapfile -t drvs < <(awk "$sections"' s == "b" && /^  \/nix\/store\// { print $1 }' "$planlog")
+            fetch=$(awk "$sections"' s == "f" && /^  \/nix\/store\// { n++ } END { print n + 0 }' "$planlog")
+            rm -f "$planlog"
+            classes=""
+            if [ "''${#drvs[@]}" -gt 0 ]; then
+              classes=$(nix derivation show "''${drvs[@]}" 2>/dev/null | jq -r '
+                def on($v): $v == true or $v == "1";
+                def off($v): $v == false or $v == "";
+                (.derivations // .) | to_entries[] | .value
+                | ( .structuredAttrs // .env.__json // null
+                    | if type == "string" then (fromjson? // {}) else (. // {}) end ) as $s
+                | ( if off(.env.allowSubstitutes) or on(.env.preferLocalBuild)
+                       or off($s.allowSubstitutes) or on($s.preferLocalBuild) then "local"
+                    elif ((.outputs // {}) | to_entries | any(.value | has("hash"))) then "local"
+                    else "real" end ) + "\t" + .name') || exit 1
+            fi
+            real=$(grep -c '^real' <<< "$classes" || true)
+            for url in $(nix config show substituters 2>/dev/null || true); do
+              case "$url" in https://cache.nixos.org*) continue ;; esac
+              if curl -fsS -m 5 -o /dev/null "''${url%/}/nix-cache-info" 2>/dev/null; then st=up; else st=down; fi
+              printf 'CACHE\t%s\t%s\n' "$url" "$st"
+            done
+            [ -z "$POKE_URL" ] || printf 'POKE\t%s\n' "$POKE_URL"
+            printf 'PLAN\t%s\t%s\t%s\n' "$fetch" "$(( ''${#drvs[@]} - real ))" "$real"
+            { grep '^real' <<< "$classes" || true; } | cut -f2 \
+              | awk '{ print (/^linux-/ ? 0 : 1) "\t" $0 }' | sort | cut -f2 | head -n 12 | sed 's/^/REAL\t/'
+            exit 0
             ;;
 
           apply)
@@ -217,6 +383,13 @@
             ATTR="$REPO#nixosConfigurations.$HOST.config.system.build.toplevel"
             buildlog=$(mktemp /tmp/nixsurfer-build.XXXXXX.log)
             rm -f "$WORK/result"
+
+            # From here on the run owes the ledger a line (no_silent_end). During the BUILD a signal
+            # is an abort, and a safe one — nothing has changed yet.
+            trap no_silent_end EXIT
+            trap 'exit 130' INT
+            trap 'exit 143' TERM
+            trap 'exit 129' HUP
 
             log "building the new configuration…"
             # Stream the build's internal-json feed to STDOUT — the orchestrator renders it as the
@@ -273,21 +446,35 @@
             fi
             toplevel=$(readlink -f "$WORK/result")
 
+            # Reboot-required? Only what the RUNNING kernel has to match: the kernel image and its
+            # module tree. The initrd used to be in this list (ADR-0004) and is not any more
+            # (ADR-0025). It is read once, at boot, and it is rebuilt whenever its userspace moves —
+            # which a nixpkgs bump does. Counting it staged an update whose kernel and modules were
+            # byte-identical to the running ones (2026-10-05, generation 72): nothing activated, and
+            # the claude-code it carried sat one reboot away. A new initrd waits for the next boot,
+            # as it does after `nixos-rebuild switch` on any NixOS machine.
             reboot_required=0
-            for c in kernel initrd kernel-modules; do
+            for c in kernel kernel-modules; do
               booted=$(readlink -f "/run/booted-system/$c" 2>/dev/null || true)
               built=$(readlink -f "$toplevel/$c" 2>/dev/null || true)
               [ "$booted" != "$built" ] && reboot_required=1
             done
 
+            # From here the machine is being CHANGED, and an activation that has started is finished:
+            # the same three signals are ignored — by this script and, inherited, by everything it
+            # runs — so a closed window or a Ctrl-C can no longer stop switch-to-configuration halfway
+            # through restarting units. `tee -p` for the same reason the build has it: the copy into
+            # the ledger log must outlive a reader that is gone.
+            trap "" INT TERM HUP
+
             nix-env -p /nix/var/nix/profiles/system --set "$toplevel" >>"$buildlog" 2>&1
 
             if [ "$reboot_required" = 0 ]; then
               log "userspace-only change → activating live (switch)…"
-              if NIXOS_INSTALL_BOOTLOADER=0 "$toplevel/bin/switch-to-configuration" switch 2>&1 | tee -a "$buildlog"; then
+              if NIXOS_INSTALL_BOOTLOADER=0 "$toplevel/bin/switch-to-configuration" switch 2>&1 | tee -p -a "$buildlog"; then
                 new_gen=$(gen_num)
                 write_ledger "updated_$old_gen->$new_gen" "$old_gen->$new_gen" "$buildlog"
-                flatpak_sync "$buildlog"
+                flatpak_sync "$buildlog" || true   # best-effort by contract: it may log, never decide
                 log "Done."; exit 0
               else
                 log "ACTIVATION FAILED — rolling back to the previous generation…"
@@ -296,14 +483,15 @@
                 write_ledger activation-failed_rolledback "$old_gen->$old_gen" "$buildlog"; exit 1
               fi
             else
-              log "kernel/initrd/modules change → staging for next boot (boot)…"
-              if ! NIXOS_INSTALL_BOOTLOADER=0 "$toplevel/bin/switch-to-configuration" boot 2>&1 | tee -a "$buildlog"; then
+              log "kernel/modules change → staging for next boot (boot)…"
+              if ! NIXOS_INSTALL_BOOTLOADER=0 "$toplevel/bin/switch-to-configuration" boot 2>&1 | tee -p -a "$buildlog"; then
                 log "BOOT-STAGE FAILED — rolling the profile back."
                 nix-env -p /nix/var/nix/profiles/system --switch-generation "$old_gen" >>"$buildlog" 2>&1 || true
                 write_ledger activation-failed_rolledback "$old_gen->$old_gen" "$buildlog"; exit 1
               fi
               new_gen=$(gen_num)
               write_ledger reboot-pending "$old_gen->$new_gen" "$buildlog"
+              flatpak_sync "$buildlog" || true   # this path too — see flatpak_sync
               exit 2   # the user-facing orchestrator prompts for the reboot
             fi
             ;;
@@ -339,7 +527,7 @@
             ;;
 
           *)
-            echo "usage: nixsurfer-update-priv check|prepare|apply|reboot" >&2; exit 64 ;;
+            echo "usage: nixsurfer-update-priv check|prepare|plan|apply|reboot|reap" >&2; exit 64 ;;
         esac
       '';
     };

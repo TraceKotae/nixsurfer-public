@@ -436,9 +436,12 @@
   nix.settings.max-jobs = 2; # tame the 8 GB Surface-kernel compile when it IS local (ADR-0005; rare since ADR-0020)
 
   # Estate nix cache (ADR-0020 — the accelerator ADR-0005 reserved; manamesh ADR-0060):
-  # msa2 pre-builds this repo's main-tip toplevel within ~15 min of every push and serves
-  # its store SIGNED on the mesh — so the engine's `nix build` substitutes even the
-  # Surface kernel instead of compiling it for hours at throttle temperatures. Integrity
+  # msa2 pre-builds this repo's main-tip toplevel and serves its store SIGNED on the mesh —
+  # so the engine's `nix build` substitutes even the Surface kernel instead of compiling it
+  # for hours at throttle temperatures. WHEN it builds changed under this comment: since
+  # 2026-08-18 the builder is summoned, never polled, and GitHub cannot reach the topic that
+  # summons it — a commit here is pre-built once someone asks, not "within ~15 min of every
+  # push" as this used to say. The engine checks before it builds, and asks (ADR-0025). Integrity
   # is the ed25519 narinfo signature below (plain HTTP over WireGuard is deliberate); the
   # cache's priority 30 beats cache.nixos.org's 40, so the mesh is the first stop.
   # NEVER a dependency: off-mesh the name NXDOMAINs instantly (public DNS has no estate

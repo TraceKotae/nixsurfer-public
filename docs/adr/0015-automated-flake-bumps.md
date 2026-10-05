@@ -218,3 +218,30 @@ migration hand-merged under msa2 is msa2 merging only the branches it knows —
 `renovate/lock-file-maintenance` and `renovate/anthropic-ai-claude-code-2.x` (a claude-code major opens
 on a new branch name, so it stays out too) — never the one a migration opens on
 (`renovate/nixpkgs-<YY>.x`).
+
+## Revision 2026-10-05 — the first whole Friday worked, and nothing after it did
+
+**What the window did.** Friday 2026-10-02 was the first scheduled run under the three revisions
+above, and the producer did everything they promised: one run at 12:38 UTC opened the lock bump
+(#63) and the claude-code pin (#64) forty seconds apart, both green, nothing under *Rate-Limited*.
+
+**What happened next.** Nothing, for three days. Both sat unmerged; this machine logged in on
+Saturday and Sunday and reported `already up to date`. The 2026-09-26 Revision called that gap
+deliberate and safe because *"a PR that waits is visible"*. It is visible on GitHub. It was not
+visible on the login screen, which is the only place the wait was ever going to be noticed, and
+the freshness line does not go loud until day 14.
+
+**And the stage after the merge was not what this ADR believed.** The 2026-09-26 Revision says
+`nixcache-renovate-summon` "is deleted rather than re-aimed". In manamesh it is still declared
+and still fires — Friday 08:37 UTC, on 2026-10-02 four hours before Renovate opened anything —
+and it is the *only* thing that builds a nixsurfer commit unasked: the estate builder has been
+summon-only since 2026-08-18 and GitHub cannot reach the topic that summons it. So "merged by
+hand on a green PR" was never the whole of the hand's job. Merging without also summoning msa2
+leaves the tablet to compile whatever the cache lacks, and nothing said so.
+
+**What changes** is not in the producer, and is ADR-0025: the login screen shows what is waiting
+upstream, the engine asks whether an install is pre-built before it builds, and the tablet can
+summon the builder itself. msa2 as the merger remains the next step, in manamesh, and remains
+Daniel's go (the second deploy key). One line of this ADR's workflow comment was also wrong and is
+corrected: the daily run never *opens* the claude-code pin off-schedule, but it does move one that
+is already open — #64 went 2.1.287 → .288 → .289 while it waited.
