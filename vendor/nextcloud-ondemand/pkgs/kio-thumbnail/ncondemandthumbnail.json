@@ -3,9 +3,9 @@
     "IgnoreMaximumSize": true,
     "ThumbnailerVersion": "1",
     "KPlugin": {
-        "Id": "nixsurferncthumbnail",
-        "Name": "Nextcloud no-download thumbnails",
-        "Description": "Server-preview thumbnails for the on-demand Nextcloud mount without reading (downloading) files; delegates off the mount.",
+        "Id": "ncondemandthumbnail",
+        "Name": "Nextcloud on-demand thumbnails",
+        "Description": "Server-rendered thumbnails for on-demand Nextcloud mounts, without reading (downloading) the files. Files elsewhere go to the stock thumbnailer.",
         "MimeTypes": [
             "image/jpeg",
             "image/png",
@@ -20,7 +20,9 @@
             "video/quicktime",
             "video/x-matroska",
             "video/webm",
+            "video/vnd.avi",
             "video/x-msvideo",
+            "video/x-ms-wmv",
             "video/mpeg",
             "video/3gpp",
             "video/x-flv"

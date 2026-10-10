@@ -20,7 +20,7 @@ never rewrite).
 | ADR | Title | Status |
 |-----|-------|--------|
 | [0001](0001-adopt-manamesh-conventions-not-mechanisms.md) | Adopt manamesh's conventions, not its mechanisms | Proposed |
-| [0002](0002-standalone-per-machine-config-repos.md) | Standalone per-machine config repos | Proposed |
+| [0002](0002-standalone-per-machine-config-repos.md) | Standalone per-machine config repos | Proposed (amended by [0026](0026-nextcloud-mount-from-a-shared-source.md)) |
 | [0003](0003-login-triggered-local-update-engine.md) | Login-triggered, consented, local update engine | Proposed (amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md)) |
 | [0004](0004-switch-boot-rollback-model.md) | switch-vs-boot + rollback model | Proposed (amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md) — a changed initrd is not a reboot) |
 | [0005](0005-build-locally-pin-surface-kernel.md) | Build locally on cache.nixos.org; pin the Surface kernel | Proposed (amended by [0020](0020-consume-estate-nix-cache.md)) |
@@ -32,13 +32,14 @@ never rewrite).
 | [0011](0011-desktop-and-locale.md) | Desktop & locale: GNOME/Wayland, German, zram | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
 | [0012](0012-secure-boot-tpm2-deferred.md) | Secure Boot via lanzaboote + boot-counting auto-rollback (deferred) | Proposed |
 | [0013](0013-file-manager-touch-and-thumbnails.md) | File manager: PCManFM-Qt for touch + no-download thumbnails (patched libfm-qt) | Superseded by [0014](0014-switch-to-kde-plasma-6.md) |
-| [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted |
-| [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed (revised 2026-09-26 — build-gated; no longer autonomous · 2026-09-28 — no hourly cap, lock bump first · 2026-09-29 — migrations held whatever the classification; only the lock bump moves flake.lock · 2026-10-05 — the first whole Friday worked and nothing merged or built it; amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md) · 2026-10-05, evening — Renovate merges again, because the tablet no longer builds unasked) |
+| [0014](0014-switch-to-kde-plasma-6.md) | Switch to KDE Plasma 6 + Dolphin (no-download KIO thumbnailer) | Accepted (amended by [0026](0026-nextcloud-mount-from-a-shared-source.md)) |
+| [0015](0015-automated-flake-bumps.md) | Automated flake bumps via Renovate (autonomous, PR-gated) | Proposed (revised 2026-09-26 — build-gated; no longer autonomous · 2026-09-28 — no hourly cap, lock bump first · 2026-09-29 — migrations held whatever the classification; only the lock bump moves flake.lock · 2026-10-05 — the first whole Friday worked and nothing merged or built it; amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md) · 2026-10-05, evening — Renovate merges again, because the tablet no longer builds unasked; amended by [0026](0026-nextcloud-mount-from-a-shared-source.md)) |
 | [0017](0017-printing-and-scanning.md) | Printing & scanning: driverless, network-first | Accepted |
 | [0018](0018-engine-self-bump.md) | Engine self-bump: update the updater before the system build | Proposed |
-| [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted |
+| [0019](0019-preview-allowlist-kdeglobals-immutable.md) | Preview allowlist in kdeglobals too, and immutable | Accepted (amended by [0026](0026-nextcloud-mount-from-a-shared-source.md) — the decision stands, its account of the cause does not) |
 | [0020](0020-consume-estate-nix-cache.md) | Consume the estate nix cache (ADR-0005's accelerator, activated) | Accepted (amends 0005; amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md) — the builder is summoned, and the tablet waits for it by default) |
 | [0021](0021-distilled-build-ledger.md) | Distil the build feed for the ledger (no raw feed on disk, no nom re-render) | Accepted (amends 0007) |
 | [0022](0022-admin-station-credentials-behind-one-touch.md) | nixsurfer becomes an admin station; one YubiKey touch opens its credentials | Accepted (amends [0006](0006-no-sops-extra-files-bootstrap-two-keys.md), [0010](0010-disk-layout-and-install.md)) |
 | [0024](0024-bambu-studio-from-flathub.md) | Bambu Studio from Flathub — and Flathub kept out of activations | Accepted (amended by [0025](0025-the-login-screen-sees-the-whole-pipeline.md) — Flatpaks update on both apply paths) |
 | [0025](0025-the-login-screen-sees-the-whole-pipeline.md) | The login screen sees the whole pipeline — waiting upstream, pre-built or not, and no silent ending | Proposed (amends [0003](0003-login-triggered-local-update-engine.md), [0004](0004-switch-boot-rollback-model.md), [0007](0007-fleet-update-ledger.md), [0015](0015-automated-flake-bumps.md), [0020](0020-consume-estate-nix-cache.md), [0024](0024-bambu-studio-from-flathub.md)) |
+| [0026](0026-nextcloud-mount-from-a-shared-source.md) | The Nextcloud mount and its thumbnails come from a shared source — and what really keeps browsing from downloading | Proposed (amends [0002](0002-standalone-per-machine-config-repos.md), [0014](0014-switch-to-kde-plasma-6.md), [0015](0015-automated-flake-bumps.md), [0019](0019-preview-allowlist-kdeglobals-immutable.md)) |

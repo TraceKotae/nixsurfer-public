@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Makes the name "*.png" mean exactly one type.
+
+  shared-mime-info gives "*.png" to image/png AND, at lower weight, to image/apng. Qt only trusts a
+  file name when it matches ONE type; with two it opens the file and reads its first 16 KiB to
+  decide (qtbase qmimedatabase.cpp). On an on-demand mount that read is a download, for every PNG a
+  folder shows. Here image/apng keeps only "*.apng"; an animated PNG named .png is still recognised
+  by anything that looks at content.
+
+  glob-deleteall only discards globs from LOWER-priority data directories, never from files in its
+  own, so this file has to sit in a directory of its own, ahead of the system's (module.nix).
+-->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="image/apng">
+    <glob-deleteall/>
+    <glob pattern="*.apng"/>
+  </mime-type>
+</mime-info>

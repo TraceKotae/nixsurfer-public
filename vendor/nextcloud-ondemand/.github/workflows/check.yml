@@ -1,0 +1,29 @@
+# Compiles the KIO plugin, runs the thumbnail helper against a fake server (every exit once), holds
+# the progress watcher to its rules and evaluates the module for two accounts. The machines that
+# follow this flake run the plugin and script checks again in their own CI, against their nixpkgs.
+name: flake check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flake-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix flake check --print-build-logs

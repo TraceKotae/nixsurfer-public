@@ -26,6 +26,13 @@
 
   outputs = { self, nixpkgs, nixos-hardware, disko, nix-flatpak, ... }: let
     enginePkgs = import ./modules/engine-package.nix;
+
+    # The on-demand Nextcloud mount, its no-download Dolphin thumbnails and the settings that keep KDE
+    # from reading files there — one source for this machine, meglaptop and NixMain (ADR-0026).
+    # That source is a private repo this machine cannot fetch while it builds, so a copy is carried in
+    # vendor/nextcloud-ondemand/, pinned by commit and content hash; this evaluates to that directory,
+    # and refuses to if it was edited here. Bring it up to date with its own update-vendored.
+    ncOndemand = import ./vendor/nextcloud-ondemand.nix;
   in {
     nixosConfigurations.nixsurfer = nixpkgs.lib.nixosSystem {
       system = "x86_64-linux";
@@ -52,13 +59,12 @@
         # See ADR-0022.
         ./modules/credential-store.nix
 
-        # On-demand Nextcloud mount (rclone VFS) for the fleet user.
-        ./modules/nextcloud-mount.nix
+        # On-demand Nextcloud mount (rclone VFS) with no-download Dolphin thumbnails: the shared
+        # nextcloud-ondemand module, from the pinned copy (ADR-0026). The account is declared in
+        # configuration.nix.
+        "${ncOndemand}/module.nix"
 
-        # Dolphin as the file manager + a custom KIO thumbnail plugin: no-download server-preview
-        # thumbnails on the on-demand mount (the plugin execs the same thumbnailer libfm-qt used).
-        # /etc/xdg/dolphinrc disables KIO's file-reading built-ins so the mount is never downloaded.
-        # See ADR-0014.
+        # Dolphin as the file manager, and how wide the thumbnail-plugin allowlist is laid (ADR-0019).
         ./modules/nextcloud-filemanager.nix
 
         # Declarative Flatpak: the Flathub apps this machine installs (today: the Bambu slicer), and
@@ -86,10 +92,15 @@
       settings = enginePkgs.defaults;
     }).engine;
 
-    # CI gate (ADR-0015): compile-test the custom KIO plugin against each nixpkgs bump, so Renovate's
-    # automerge has a real build check (placeholder thumbnailer path — only the C++ compile matters).
+    # CI gate (ADR-0015): compile-test the KIO thumbnail plugin against each nixpkgs bump, so Renovate's
+    # automerge has a real build check. The plugin comes from the pinned nextcloud-ondemand copy
+    # (ADR-0026) and is built here with OUR nixpkgs, so this compiles it against the KF6 a bump would
+    # bring. Its script tests ride along: the thumbnail helper against a fake server, with the bump's
+    # Python and Pillow. Evaluating either also proves the copy still matches its pinned hash.
     checks.x86_64-linux.kio-nc-thumbnail =
-      nixpkgs.legacyPackages.x86_64-linux.kdePackages.callPackage ./kio-nextcloud-thumbnail/package.nix { };
+      (import "${ncOndemand}/pkgs" { pkgs = nixpkgs.legacyPackages.x86_64-linux; }).kioPluginCompileTest;
+    checks.x86_64-linux.nc-ondemand-scripts =
+      (import "${ncOndemand}/pkgs" { pkgs = nixpkgs.legacyPackages.x86_64-linux; }).scriptTests;
 
     # CI also BUILDS the engine (shellcheck + flake8 run at build time, ADR-0018) — a Renovate
     # bump that breaks the scripts' toolchain fails the PR gate instead of the device.

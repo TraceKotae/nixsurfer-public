@@ -361,18 +361,26 @@
   # --- Update engine (modules/update-engine.nix; ADR-0003/0004/0007) --------
   nixsurfer.updateEngine.enable = true;
 
-  # --- Nextcloud: on-demand mounts + server-preview thumbnails (modules/nextcloud-*.nix) -----
-  # One account (daniel) mounted on demand at ~/Nextcloud; the module generalises to N accounts
-  # (nixsurfer.nextcloud.accounts.<folder>.username = …). cache 15G / keep 5G disk free (fleet defaults).
-  nixsurfer.nextcloud = {
+  # --- Nextcloud: on-demand mount + server-preview thumbnails (nextcloud-ondemand, ADR-0026) ---
+  # One account (daniel) mounted on demand at ~/Nextcloud. Cache 15G / keep 5G of disk free are the
+  # module's defaults. `nc-ondemand-selftest` says whether browsing the mount still downloads nothing.
+  services.nextcloudOndemand = {
     enable = true;
+    user = "daniel";
+    serverUrl = "https://nextcloud.manamesh.org";
     accounts.Nextcloud = {
       username = "daniel";
+      mountPath = "/home/daniel/Nextcloud";
       # In the credential store, not on the plain disk (ADR-0022) — the path is read from the
       # store module so it is spelled once. The old staged file was removed when it moved.
       passwordFile = "${config.nixsurfer.credentialStore.mountPoint}/nextcloud/app-pw";
     };
   };
+
+  # /etc/nixsurfer holds the fleet's staged secrets, created 0700 root at install for the root-only
+  # keys (deploy-key etc.). 0711 lets a user service TRAVERSE it to a 0600 file of its own without
+  # listing it; the root-owned keys keep their 0600 mode. Re-asserted on every activation.
+  systemd.tmpfiles.rules = [ "d /etc/nixsurfer 0711 root root - -" ];
 
   # --- Printing & scanning: driverless, network-first (ADR-0017) ------------
   # CUPS + Avahi mDNS auto-discover IPP-Everywhere/AirPrint printers on whatever LAN the tablet is on

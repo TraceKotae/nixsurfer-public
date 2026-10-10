@@ -72,8 +72,8 @@ let
   # The Nextcloud mounts read their app password from inside the store, so they cannot run before
   # it opens. A ConditionPathIsMountPoint makes systemd SKIP them at a keyless login (skipped, not
   # failed — no red unit for an ordinary tablet boot); nixsurfer-unlock starts them after opening.
-  ncAccounts = lib.optionals config.nixsurfer.nextcloud.enable
-    (lib.attrNames config.nixsurfer.nextcloud.accounts);
+  ncAccounts = lib.optionals config.services.nextcloudOndemand.enable
+    (lib.attrNames config.services.nextcloudOndemand.accounts);
   # Two dialects of the same name: the option tree keys on the BARE unit name and appends
   # .service itself, while systemctl wants the suffix. Resolved once, here.
   ncNames = lib.concatMap (a: [ "nextcloud-mount-${a}" "nextcloud-progress-${a}" ]) ncAccounts;
