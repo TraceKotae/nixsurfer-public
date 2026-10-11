@@ -155,12 +155,21 @@
             # left .git/rebase-merge + a DETACHED head, after which the old `push HEAD:$br` became
             # the invalid `HEAD:HEAD` and every entry stranded locally (nixsurfer, 07-10→07-15). So
             # clear any stray rebase, pin to $BRANCH, and push the branch explicitly (never HEAD:HEAD).
+            #
+            # Every git step below runs as this machine, by name. The ledger has two writers, so
+            # the pull has to REPLAY this machine's entries on top of the other's, and a replay
+            # needs a committer identity just as a commit does. Root has none, and the identity
+            # used to be given to the commit only: the replay failed, the push was rejected, and
+            # each entry stayed on the machine (meglaptop, 2026-07-16 → 2026-10-11, 199 of them).
+            # This machine never hit it only because it was the sole writer all that time. Set for
+            # the block, so no later step can miss it.
+            export GIT_AUTHOR_NAME="$HOST" GIT_AUTHOR_EMAIL="$HOST@fleet"
+            export GIT_COMMITTER_NAME="$HOST" GIT_COMMITTER_EMAIL="$HOST@fleet"
             git -C "$FLEETLOGS" rebase --abort 2>/dev/null
             rm -rf "''${FLEETLOGS:?}/.git/rebase-merge" "''${FLEETLOGS:?}/.git/rebase-apply" 2>/dev/null
             git -C "$FLEETLOGS" checkout -q -B "$BRANCH" 2>/dev/null
             GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" add "$f"
-            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" \
-              -c user.email=nixsurfer@fleet -c user.name=nixsurfer commit -q -m "$HOST $1 $ts" || true
+            GIT_SSH_COMMAND="$SSH_LOGS" git -C "$FLEETLOGS" commit -q -m "$HOST $1 $ts" || true
             if [ -n "''${LEDGER_LOCAL_ONLY:-}" ]; then
               log "ledger entry '$1' kept locally — the next run publishes it."; exit 0
             fi
