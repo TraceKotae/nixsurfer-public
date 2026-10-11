@@ -1,6 +1,6 @@
 # 26. The Nextcloud mount and its thumbnails come from a shared source — and what really keeps browsing from downloading
 
-- Status: Proposed
+- Status: Accepted — validated on NixMain, nixsurfer and meglaptop 2026-10-11
 - Date: 2026-10-10
 - Deciders: Daniel
 - Amends: ADR-0002 (one component is now shared between the machines), ADR-0014 (how the no-download
