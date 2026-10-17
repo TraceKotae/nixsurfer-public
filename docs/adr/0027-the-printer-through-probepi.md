@@ -31,8 +31,10 @@ and nothing else on that network. Daniel asked for it *"as locked down as possib
 - **The scanner is a fixed airscan device**: `"HP OfficeJet Pro 9120e" =
   https://192.168.31.7/eSCL`. sane-airscan's own `airscan.conf` sets nothing (every line a
   comment), so a second package in `hardware.sane.extraBackends` supplies the file with that one
-  line, and NixOS's `mkSaneConfig` links the later file. Discovery stays on for the networks the
-  tablet does join.
+  line, and NixOS's `mkSaneConfig` links the later file. It is placed with `mkAfter`:
+  `services.ipp-usb` adds sane-airscan to the same list after this machine's definition, so without
+  it sane-airscan came last and its own file won — the first landing showed exactly that in the
+  sane-config build log. Discovery stays on for the networks the tablet does join.
 - Avahi stays: other printers on other networks are still found the ADR-0017 way.
 
 ## Consequences

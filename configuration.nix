@@ -450,13 +450,17 @@
   # sane-airscan, and the HP as a fixed eSCL device over HTTPS at its routed address, since its mDNS
   # announcements never reach this tablet. The second package's airscan.conf replaces sane-airscan's own
   # (mkSaneConfig links the later one): that file sets nothing — every line in it a comment — so this one
-  # is it plus the device, and discovery stays on for the networks the tablet does join.
-  hardware.sane.extraBackends = [
-    pkgs.sane-airscan                                    # driverless eSCL + WSD (network scanners)
-    (pkgs.writeTextDir "etc/sane.d/airscan.conf" ''
-      [devices]
-      "HP OfficeJet Pro 9120e" = https://192.168.31.7/eSCL
-    '')
+  # is it plus the device, and discovery stays on for the networks the tablet does join. mkAfter, because
+  # services.ipp-usb adds sane-airscan to this list too, after this file's definition: without it
+  # sane-airscan comes last and its own file wins again (measured 2026-10-17, the sane-config build log).
+  hardware.sane.extraBackends = lib.mkMerge [
+    [ pkgs.sane-airscan ]                                # driverless eSCL + WSD (network scanners)
+    (lib.mkAfter [
+      (pkgs.writeTextDir "etc/sane.d/airscan.conf" ''
+        [devices]
+        "HP OfficeJet Pro 9120e" = https://192.168.31.7/eSCL
+      '')
+    ])
   ];
   hardware.sane.disabledDefaultBackends = [ "escl" ];    # let airscan own eSCL (avoid the duplicate backend)
 
