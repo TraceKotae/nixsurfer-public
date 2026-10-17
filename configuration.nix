@@ -383,11 +383,17 @@
   systemd.tmpfiles.rules = [ "d /etc/nixsurfer 0711 root root - -" ];
 
   # --- Printing & scanning: driverless, network-first (ADR-0017) ------------
-  # CUPS + Avahi mDNS auto-discover IPP-Everywhere/AirPrint printers on whatever LAN the tablet is on
-  # (so nothing changes when it moves to the printer's network); sane-airscan does driverless eSCL/WSD
-  # scanning. No vendor drivers yet — add one to services.printing.drivers once the printer model is
-  # known, if driverless falls short. The user is in lp + scanner (users.users.daniel). GUIs: print-manager
-  # (System Settings → Printers) + skanpage, both in systemPackages above.
+  # CUPS + Avahi mDNS auto-discover IPP-Everywhere/AirPrint printers on whatever LAN the tablet is on;
+  # sane-airscan does driverless eSCL/WSD scanning. No vendor drivers yet — add one to
+  # services.printing.drivers once the printer model is known, if driverless falls short. The user is in
+  # lp + scanner (users.users.daniel). GUIs: print-manager (System Settings → Printers) + skanpage, both in
+  # systemPackages below.
+  #
+  # The resident printer, the HP OfficeJet Pro 9120e, lives on the smart-home Wi-Fi, a network this tablet
+  # never joins: it is reached over the mesh through probepi, the estate's routing peer there, at its DHCP
+  # reservation 192.168.31.7, on IPP over TLS (631) and eSCL over HTTPS (443) alone (manamesh ADR-0093's
+  # amendment; ADR-0027 here). mDNS does not cross the mesh, so the queue and the scanner below
+  # name that address.
   services.printing.enable = true;                       # CUPS
   services.ipp-usb.enable = true;                         # driverless USB-IPP printers (harmless if none attached)
   services.avahi = {
@@ -395,48 +401,63 @@
     nssmdns4 = true;                                      # resolve .local for printer/scanner discovery
     openFirewall = true;                                  # UDP 5353 (mDNS) — LAN-scoped
   };
-  # The resident printer — HP OfficeJet Pro 9120e (driverless AirPrint / IPP-Everywhere). A PERMANENT
-  # default queue is needed because apps (Brave, LibreOffice) only list permanent CUPS queues, not CUPS's
-  # transient DNS-SD discoveries — that was the "Ctrl+P offers Save-to-PDF only" symptom.
+  # A PERMANENT default queue for the HP is needed because apps (Brave, LibreOffice) only list permanent
+  # CUPS queues, not CUPS's transient DNS-SD discoveries — that was the "Ctrl+P offers Save-to-PDF only"
+  # symptom.
   #
-  # We can't use hardware.printers.ensurePrinters here: it runs `lpadmin -m everywhere`, which must CONNECT
-  # to the printer to build the driverless PPD and resolves the name via the SYSTEM resolver — but on this
-  # host nss-mdns doesn't resolve .local through nsncd (avahi resolves it directly). So this oneshot
-  # resolves the printer's current IP via avahi, builds the IPP-Everywhere PPD over that IP, then pins the
-  # queue's deviceUri to the dnssd:// name — which CUPS's OWN dnssd backend re-resolves via avahi at every
-  # print. Net effect: driverless, default, and IP-independent — NO static IP / DHCP reservation needed.
-  # Create-if-missing (the queue persists in /etc/cups); never fails the boot if the printer is away.
-  # Same imperative-config-via-service pattern as nixsurfer-display-scale / nixsurfer-tablet-mode-gate.
+  # Not hardware.printers.ensurePrinters: it runs `lpadmin -m everywhere`, which must REACH the printer to
+  # build the driverless PPD and fails the activation when it cannot — and the printer's only way here is
+  # the mesh, which opens with the credential store, after login (ADR-0022). So this oneshot builds the
+  # queue when the printer answers and otherwise waits for the next boot; a queue that already exists only
+  # has its address checked — the one from before named the printer by mDNS (`dnssd://`), and moves over.
+  # Never fails the boot. Same imperative-config-via-service pattern as nixsurfer-display-scale /
+  # nixsurfer-tablet-mode-gate.
   systemd.services.nixsurfer-printer = {
-    description = "Ensure the HP OfficeJet driverless CUPS queue (IP-independent via dnssd)";
-    after = [ "cups.service" "avahi-daemon.service" "network-online.target" ];
-    wants = [ "avahi-daemon.service" "network-online.target" ];
+    description = "Ensure the HP OfficeJet driverless CUPS queue, reached through probepi";
+    after = [ "cups.service" "network-online.target" ];
+    wants = [ "network-online.target" ];
     wantedBy = [ "multi-user.target" ];
     serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
     script = ''
       lpadmin=${pkgs.cups}/bin/lpadmin
       lpstat=${pkgs.cups}/bin/lpstat
       name=HP_OfficeJet_Pro_9120e
-      host=HP00005E00530D.local
-      dnssd='dnssd://HP%20OfficeJet%20Pro%209120e%20Series%20%5BD99FEB%5D._ipp._tcp.local/?uuid=be8ede2b-d207-4b49-a6e4-9c74ae0edb25'
-      # already present (persists in /etc/cups) → just ensure it's the default, done
-      if "$lpstat" -p "$name" >/dev/null 2>&1; then "$lpadmin" -d "$name"; exit 0; fi
-      # discover the printer's CURRENT IP via avahi (nss-mdns can't resolve .local through nsncd here)
-      for _ in $(seq 1 15); do
-        ip=$(${pkgs.avahi}/bin/avahi-resolve -4 -n "$host" 2>/dev/null | { read -r _ a; printf '%s' "$a"; })
-        [ -n "$ip" ] && break
-        sleep 2
+      uri='ipps://192.168.31.7/ipp/print'
+      # already present (persists in /etc/cups) → make sure it names the routed address, make it the default
+      if "$lpstat" -p "$name" >/dev/null 2>&1; then
+        if [ "$("$lpstat" -v "$name")" = "device for $name: $uri" ]; then
+          echo "queue $name present at $uri"
+        else
+          "$lpadmin" -p "$name" -v "$uri"
+          echo "queue $name present, its address moved to $uri"
+        fi
+        "$lpadmin" -d "$name"
+        exit 0
+      fi
+      # absent → build the IPP-Everywhere (driverless) PPD from the printer itself, once it answers
+      for _ in $(seq 1 6); do
+        if "$lpadmin" -p "$name" -E -v "$uri" -m everywhere -D "HP OfficeJet Pro 9120e" -L "Home"; then
+          "$lpadmin" -d "$name"
+          echo "queue $name built from the printer at $uri"
+          exit 0
+        fi
+        sleep 5
       done
-      [ -n "$ip" ] || { echo "printer $host not discoverable yet; will retry next boot"; exit 0; }
-      # build the IPP-Everywhere (driverless) PPD over the reachable IP...
-      "$lpadmin" -p "$name" -E -v "ipp://$ip:631/ipp/print" -m everywhere -D "HP OfficeJet Pro 9120e" -L "Home"
-      # ...then pin the deviceUri to the IP-independent dnssd name (re-resolved via avahi at print time)
-      "$lpadmin" -p "$name" -v "$dnssd"
-      "$lpadmin" -d "$name"
+      echo "printer at $uri not reachable yet (the mesh opens with the credential store); will retry next boot"
     '';
   };
   hardware.sane.enable = true;                           # SANE scanning
-  hardware.sane.extraBackends = [ pkgs.sane-airscan ];   # driverless eSCL + WSD (network scanners)
+  # sane-airscan, and the HP as a fixed eSCL device over HTTPS at its routed address, since its mDNS
+  # announcements never reach this tablet. The second package's airscan.conf replaces sane-airscan's own
+  # (mkSaneConfig links the later one): that file sets nothing — every line in it a comment — so this one
+  # is it plus the device, and discovery stays on for the networks the tablet does join.
+  hardware.sane.extraBackends = [
+    pkgs.sane-airscan                                    # driverless eSCL + WSD (network scanners)
+    (pkgs.writeTextDir "etc/sane.d/airscan.conf" ''
+      [devices]
+      "HP OfficeJet Pro 9120e" = https://192.168.31.7/eSCL
+    '')
+  ];
   hardware.sane.disabledDefaultBackends = [ "escl" ];    # let airscan own eSCL (avoid the duplicate backend)
 
   # --- Nix / nixpkgs --------------------------------------------------------
