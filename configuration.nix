@@ -315,9 +315,14 @@
     openFirewall = true;     # inbound UDP for P2P hole-punching
     login = {
       enable = true;
-      setupKeyFile = "/etc/nixsurfer/netbird-setup-key"; # staged at install; optional
+      setupKeyFile = "/etc/nixsurfer/netbird-setup-key"; # present only while enrolling
     };
   };
+  # The login unit loads the key file as a credential, and a missing file FAILS the unit — every time
+  # the daemon starts, which here is at every unlock (credential-store.nix). The one-off key was spent
+  # at enrollment (2026-06-21), so the file left on disk only kept the unit green. With the file absent
+  # there is nothing to do, so the unit is skipped instead (a skip is not a failure) — megbook's guard.
+  systemd.services.netbird-mesh-login.unitConfig.ConditionPathExists = "/etc/nixsurfer/netbird-setup-key";
 
   # Recover DNS after resume (exit-node fragility, seen 2026-07-14). On wake NetBird's exit tunnel can
   # come back stale, and because DNS rides that tunnel with NO local fallback (systemd-resolved=false in
@@ -486,6 +491,16 @@
   nix.settings.connect-timeout = 5;
   nix.settings.fallback = true;
   nix.settings.narinfo-cache-negative-ttl = 60;
+
+  # Old generations are collected: the engine adds a system generation per consented update, and
+  # until 2026-10-21 nothing removed one — 81 since the install, with / at 87%. A weekly run keeps
+  # the last 30 days (Daniel); the engine's rollback only ever needs the generation before the
+  # current one, and the boot menu shows at most 10 (configurationLimit, which caps only the ESP).
+  nix.gc = {
+    automatic = true;
+    dates = "weekly";
+    options = "--delete-older-than 30d";
+  };
 
   nixpkgs.config.allowUnfree = true;
 

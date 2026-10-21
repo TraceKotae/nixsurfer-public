@@ -137,7 +137,8 @@ where a failure can only be a log line. What moved is printed and ledgered as `f
 
 Rollback: a failed *activation* self-heals to the previous generation; a kernel that won't
 boot falls back to the systemd-boot generation menu (boot-counting auto-revert is deferred —
-ADR-0012).
+ADR-0012). Generations older than 30 days are collected weekly (`nix-gc.timer`); the boot menu
+keeps the last 10.
 
 ## Install (from NixMain, which has nixos-anywhere)
 
@@ -172,6 +173,9 @@ nixos-anywhere --flake .#nixsurfer --extra-files ./extra-files root@<TARGET_IP>
 
 Do **not** pass `--generate-hardware-config`: `hardware-configuration.nix` is hand-authored and
 filesystems are owned by `disko.nix`.
+
+The setup key enrolls the peer once, at the first unlock; delete `/etc/nixsurfer/netbird-setup-key`
+afterwards. Without it the NetBird login unit is skipped, not failed.
 
 ## Hardware
 
