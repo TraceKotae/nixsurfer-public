@@ -1,7 +1,7 @@
 # 28. Obsidian vault sessions on nixsurfer — Nextcloud and git in tandem, as on NixMain
 
 - Status: Accepted — decided by Daniel 2026-10-29, in manamesh's ad-hoc Obsidian-vault session;
-  not yet validated on the device
+  validated on the device the same evening (see Validation)
 - Date: 2026-10-29
 - Deciders: Daniel
 - Amends: ADR-0010 (its premise that the disk holds no sensitive data), ADR-0022 §9 (KWallet now
@@ -130,3 +130,18 @@ brings chosen in its window — not a folder per vault (decision 1). Daniel, ask
   writes its own layout there. A file origin stops tracking and ignores stays where it is when
   the sync takes the change in, instead of being deleted here and so, through Nextcloud,
   everywhere. Both in zaneyos ADR 0005 (items 7 and 8); the copy of `nc-repo-sync.py` takes them.
+
+## Validation (2026-10-29, measured on the device)
+
+- **The tandem:** the first attach gave six vaults their `.git` at the commits NixMain had pushed,
+  with no changes — the files Nextcloud brought equal GitLab's, LFS files included. A session here
+  committed and pushed (`dabaad9` in research-de); NixMain counted the files Nextcloud brought it as
+  origin's ("3 already here"), moved to that commit, and committed nothing twice.
+- **KWallet in the store, after a reboot:** at login `pam_kwallet5` could not write its salt into
+  the empty, immutable plain folder ("Operation not permitted") — nothing reached the plain disk;
+  after the touch the daemons ran fresh (`ksecretd` without the `--pam-login` PAM starts it with),
+  KWallet listed the wallet, and the desktop client read its login from it with no password asked
+  and connected.
+- **What it took on the way:** this machine had no git identity (#90); the git template's LFS
+  hook made each attach report failure after it had succeeded (#89); the client's folder was one
+  connection at the account's root, not a folder per vault (#88).
