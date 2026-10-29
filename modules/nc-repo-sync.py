@@ -742,15 +742,31 @@ def attach_one(folder: Path, url: str) -> bool:
     ok = (bool(branch)
           and run(*g, "symbolic-ref", "HEAD", f"refs/heads/{branch}") == 0
           and run(*g, "reset", "-q", f"origin/{branch}") == 0
-          and run(*g, "branch", "-q", f"--set-upstream-to=origin/{branch}") == 0)
+          and run(*g, "branch", "-q", f"--set-upstream-to=origin/{branch}") == 0
+          and lfs_pre_push(gd, g))
     if ok and not (folder / ".git").exists():
         os.rename(gd, folder / ".git")
-        # LFS's hooks: without pre-push a new LFS file's pointer would reach origin without its object
-        ok = run("git", "-C", str(folder), "lfs", "update") == 0 and ignore_client_files(folder)
+        ignore_client_files(folder)  # every engine entry writes it again before its first git step
     else:
         ok = False
     shutil.rmtree(tmp, ignore_errors=True)
     return ok
+
+
+def lfs_pre_push(gd: Path, g: tuple[str, ...]) -> bool:
+    """LFS's pre-push hook in a repo being attached: without it a new LFS file's pointer would
+    reach origin without its object. A git template may have put one there already —
+    nixsurfer's does (configuration.nix, programs.git), and `git lfs update` refuses to touch a
+    hook it did not write (fired 2026-10-29: the attach was done, and reported failed) — so a
+    pre-push that runs `git lfs pre-push` is kept, any other one refuses, and only a repo with
+    none gets git-lfs's own."""
+    hook = gd / "hooks" / "pre-push"
+    if hook.exists():
+        try:
+            return "git lfs pre-push" in hook.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+    return run(*g, "lfs", "update") == 0 and hook.exists()
 
 
 def attach_repos() -> int:
