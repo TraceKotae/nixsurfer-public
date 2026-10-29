@@ -120,3 +120,13 @@ brings chosen in its window — not a folder per vault (decision 1). Daniel, ask
 - **A logout does not close the store**, so only the first unlock after a boot restarts KWallet's
   daemons (decision 3); at a relogin they start afresh and read the store directly (measured: the
   wallet listed, and Brave, the client and KWallet Manager holding it).
+
+## Revision (2026-10-29, late): the execute bit, and Obsidian's layout
+
+- **The execute bit is not read from the files** (`core.fileMode false` in every vault): Nextcloud
+  carries no permissions, so an executable it brought here would have been committed as plain —
+  on both machines (Daniel: *"needed on nixmain and nixsurfer both"*).
+- **Obsidian's `workspace.json` is no longer committed** (Daniel: *"yes ignore it"*): each machine
+  writes its own layout there. A file origin stops tracking and ignores stays where it is when
+  the sync takes the change in, instead of being deleted here and so, through Nextcloud,
+  everywhere. Both in zaneyos ADR 0005 (items 7 and 8); the copy of `nc-repo-sync.py` takes them.

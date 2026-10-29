@@ -11,3 +11,7 @@ result-*
 .direnv/
 __pycache__/
 *.pyc
+
+# patch leftovers: a .orig is a stale copy of a file (one reached main in #89)
+*.orig
+*.rej

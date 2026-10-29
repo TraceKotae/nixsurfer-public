@@ -58,12 +58,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import termios
 import time
 import tty
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from rich import box
 from rich.align import Align
@@ -135,8 +136,14 @@ ATTACH_IDLE_WAIT = 300        # seconds --attach waits for the client to finish 
 # its log (measured on NixMain: .sync_<id>.db with -wal and -shm, .nextcloudsync.log; the
 # older names too). Both machines sync the account's root, so today they sit above every
 # repo; a sync folder set up for one repo would put them in it. They never reach git:
-# ignore_client_files lists them in the repo's info/exclude, which status, add, stash and
+# fit_for_nextcloud lists them in the repo's info/exclude, which status, add, stash and
 # clean all honour, before any git step on it.
+#
+# Nextcloud carries no permissions either: a file it brings has lost its execute bit, and a
+# commit of that would take the loss to every machine, then flap with the next checkout. So
+# fit_for_nextcloud also sets core.fileMode false — git stops reading the bit from the files
+# (Daniel, 2026-10-29: "needed on nixmain and nixsurfer both"). An executable a vault really
+# needs is marked in the index (`git update-index --chmod=+x`).
 CLIENT_FILES = ("/.sync_*.db*", "/._sync_*.db*", "/.nextcloudsync.log*", "/.owncloudsync.log*")
 CLIENT_FILES_NOTE = "# the Nextcloud client's own files (nc-repo-sync, CLIENT_FILES)"
 
@@ -533,11 +540,16 @@ def print_vaults() -> None:
     sys.exit(0)
 
 
-def ignore_client_files(path: Path) -> bool:
-    """Keep the Nextcloud client's own files out of git (CLIENT_FILES): add whatever pattern
-    the repo's info/exclude lacks. Machine-local, like .git itself, and run before every git
-    step on a repo, so a fresh clone or attach is covered from its first run. False if the
-    file could not be written."""
+def fit_for_nextcloud(path: Path) -> bool:
+    """Make a repo whose tree Nextcloud carries fit for it (CLIENT_FILES): the client's own
+    files out of git — whatever pattern the repo's info/exclude lacks — and the execute bit
+    not read from the files (core.fileMode false). Machine-local, like .git itself, and run
+    before every git step on a repo, so a fresh clone or attach is covered from its first
+    run. False if either could not be written."""
+    if out("git", "-C", str(path), "config", "--get", "core.fileMode")[1].strip() != "false" \
+            and run("git", "-C", str(path), "config", "core.fileMode", "false", log=False) != 0:
+        logline(f"{path.name}: could not set core.fileMode false")
+        return False
     rc, p = out("git", "-C", str(path), "rev-parse", "--git-path", "info/exclude")
     if rc != 0 or not p.strip():
         return False
@@ -614,9 +626,14 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
     if rc != 0 or len(hashes) != len(files):
         return False, 0
     here = dict(zip(files, hashes))
+    # a file origin stopped tracking and now ignores is untracked there, not deleted: it stays
+    # here as it is, whatever this machine did to it (Obsidian's workspace.json, 2026-10-29)
+    untracked = origin_ignores(repo, target, [p for p, _, o in changed if o is None and p in here])
     writes, removes, delivered = [], [], 0
     for p, h, o in changed:
         t = here.get(p)
+        if p in untracked:
+            continue
         if t is None and (repo.path / p).exists():
             return True, 0  # a folder, or something else where git keeps a file
         if t == o:
@@ -640,8 +657,28 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
     if run("git", "-C", cd, "reset", "-q", target) != 0:
         return False, 0
     logline(f"{repo.name}: took in origin's {len(changed)} change(s) — {delivered} already here "
-            f"(Nextcloud), {len(writes)} written, {len(removes)} removed")
+            f"(Nextcloud), {len(writes)} written, {len(removes)} removed, {len(untracked)} no longer tracked")
     return True, len(changed)
+
+
+def origin_ignores(repo: Repo, target: str, paths: list[str]) -> set[str]:
+    """Which of `paths` the .gitignore files in `target`'s tree ignore. git reads ignore rules
+    only from a working tree, so origin's are laid out in a scratch one and asked there."""
+    if not paths:
+        return set()
+    with tempfile.TemporaryDirectory(prefix="nc-repo-sync-") as td:
+        if run("git", "init", "-q", td, log=False) != 0:
+            return set()
+        dirs = {PurePosixPath(p).parent for p in paths}
+        for d in {a for d in dirs for a in (d, *d.parents)}:
+            rel = ".gitignore" if str(d) == "." else f"{d}/.gitignore"
+            rc, text = out("git", "-C", str(repo.path), "show", f"{target}:{rel}")
+            if rc == 0:
+                (Path(td) / rel).parent.mkdir(parents=True, exist_ok=True)
+                (Path(td) / rel).write_text(text, encoding="utf-8")
+        _, o = out("git", "-C", td, "check-ignore", "--no-index", "--stdin",
+                   stdin_text="".join(f"{p}\n" for p in paths))
+    return {line for line in o.splitlines() if line}
 
 
 def discard_repos(repos: list[Repo]) -> int:
@@ -663,7 +700,7 @@ def discard_repos(repos: list[Repo]) -> int:
         if r.mode != "two-way":
             abort(f"--discard {r.name}: a {r.mode} — only a two-way repo holds changes of its own")
         cd = str(r.path)
-        if not ignore_client_files(r.path):
+        if not fit_for_nextcloud(r.path):
             fail(r, "could not keep Nextcloud's own files out of git — nothing discarded")
             continue
         if run("git", "-C", cd, "fetch", "origin", timeout=FETCH_TIMEOUT) != 0:
@@ -711,7 +748,7 @@ def print_changes(repos: list[Repo]) -> None:
             abort(f"--changes {r.name}: a {r.mode} — only a two-way repo holds changes of its own")
         item: dict = {"name": r.name, "fetched": False, "changes": None}
         cd = str(r.path)
-        if ignore_client_files(r.path):
+        if fit_for_nextcloud(r.path):
             branch = out("git", "-C", cd, "symbolic-ref", "--short", "HEAD")[1].strip()
             item["fetched"] = (run("git", "-C", cd, "fetch", "origin", timeout=FETCH_TIMEOUT) == 0
                                and bool(branch) and absorb_origin(r, branch)[0])
@@ -746,7 +783,7 @@ def attach_one(folder: Path, url: str) -> bool:
           and lfs_pre_push(gd, g))
     if ok and not (folder / ".git").exists():
         os.rename(gd, folder / ".git")
-        ignore_client_files(folder)  # every engine entry writes it again before its first git step
+        fit_for_nextcloud(folder)  # every engine entry writes it again before its first git step
     else:
         ok = False
     shutil.rmtree(tmp, ignore_errors=True)
@@ -947,7 +984,7 @@ def mirror_one(repo: Repo, ui: UI, attempts: int, delay: int) -> tuple[str, str]
     up instead of vanishing silently."""
     cd = str(repo.path)
     branch = default_branch(repo)
-    if not ignore_client_files(repo.path):  # here, not in the caller: no way into the reset skips it
+    if not fit_for_nextcloud(repo.path):  # here, not in the caller: no way into the reset skips it
         return "fail", "could not keep Nextcloud's own files out of git"
 
     ui.phase("fetching…")
@@ -1026,7 +1063,7 @@ def twoway_one(repo: Repo, ui: UI, attempts: int, delay: int, message: str) -> t
     it holds only what --discard set aside. Returns (outcome, detail) in {ok, skip, fail}."""
     parts: list[str] = []
     cd = str(repo.path)
-    if not ignore_client_files(repo.path):  # here, not in the caller: no way into a commit skips it
+    if not fit_for_nextcloud(repo.path):  # here, not in the caller: no way into a commit skips it
         return "fail", "could not keep Nextcloud's own files out of git"
 
     ui.phase("fetching…")
