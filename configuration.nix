@@ -512,6 +512,15 @@
     enable = true;
     lfs.enable = true;
 
+    # Who commits from this machine: the vault sessions (ADR-0028) commit the same repos as NixMain,
+    # under the same name — NixMain's identity (zaneyos hosts/NixMain/variables.nix). Without one,
+    # the first session's commit failed: "Author identity unknown" (2026-10-29). The update engine
+    # sets its own author for fleet-logs and is not affected.
+    config.user = {
+      name = "Daniel";
+      email = "daniel@example.org";
+    };
+
     # Make the *upload* half of `git lfs install` ride along with every clone/init, zero-touch:
     # `git clone` runs `git init`, which seeds .git/ from this template — git's stock template with
     # the git-lfs hooks overlaid — so pre-push (object upload) and the post-* hooks land in every new
