@@ -102,3 +102,21 @@ NixMain**, and **a copy in nixsurfer** of NixMain's two programs.
   `modules/nixsurfer-unlock.py` — the restart of KWallet's daemons after a fresh open.
 - NixMain: zaneyos `modules/home/obsidian-vault.{nix,py}`, `modules/home/nc-repo-sync.py`, ADR 0010
   and ADR 0005's second amendment.
+
+## Revision (2026-10-29, evening): one connection, the account's root to `~/NCRepoSync`
+
+Set up on the device, the client got one connection — the account's root to `~/NCRepoSync`, what it
+brings chosen in its window — not a folder per vault (decision 1). Daniel, asked whether to keep it:
+*"yes lets keep it"*, and whether the root is the right start: *"root is fine"*. So:
+
+- **The tree is `~/NCRepoSync/repositories`** — the server's paths below it, as on NixMain, whose
+  connection is the account's root too.
+- **A new vault needs nothing by hand.** A new folder on the server arrives by itself unless it is
+  unticked (the client asks first only above 500 MB); the attach and the entry follow at the next
+  unlock or pick. Code repos under a ticked folder arrive as plain files — no marker names an origin
+  for them, so nothing attaches them.
+- **The client's journal and log sit at `~/NCRepoSync`, above every repo**, as on NixMain (measured);
+  `nc-repo-sync` still keeps them out of git wherever they are.
+- **A logout does not close the store**, so only the first unlock after a boot restarts KWallet's
+  daemons (decision 3); at a relogin they start afresh and read the store directly (measured: the
+  wallet listed, and Brave, the client and KWallet Manager holding it).

@@ -57,14 +57,16 @@ cookie key — as on NixMain.
 Type `vault` in the launcher: each vault has an entry ("Vault · Daily"). A pick syncs that vault
 (the touch first, if the store is closed), opens it in Obsidian, and when Obsidian closes lists the
 vault's own changes — y, Enter or 10 s commits and pushes them, n sets them aside in git stash. It is
-NixMain's setup: Nextcloud's desktop client keeps the vaults' files in
-`~/Nextcloud-Manamesh-Daniel/repositories/<bucket>/<vault>`, and each vault has a `.git` of its own
-that never syncs. `nc-repo-sync.py` and `obsidian-vault.py` are **copies of NixMain's** — a fix in
+NixMain's setup: Nextcloud's desktop client keeps the vaults' files — one connection, the account's
+root to `~/NCRepoSync`, so a vault is `~/NCRepoSync/repositories/<bucket>/<vault>` — and each vault
+has a `.git` of its own that never syncs. `nc-repo-sync.py` and `obsidian-vault.py` are **copies of NixMain's** — a fix in
 one may be needed in the other; `diff` them before changing either (each says how at its top).
 
-Once per vault, by hand: add its folder in the Nextcloud client (`/repositories/<bucket>/<vault>` to
-the same path under `~/Nextcloud-Manamesh-Daniel`). The rest follows: after the next unlock or pick
-the folder gets its `.git` (`nc-repo-sync --attach`, once the client is idle) and its entry.
+What the connection brings is chosen in the client's window: a new folder on the server arrives by
+itself unless it is unticked, and the client asks first only above 500 MB. A new vault needs nothing
+by hand: after the next unlock or pick it gets its `.git` (`nc-repo-sync --attach`, once the client
+is idle) and its entry. Folders without a marker naming an origin — the code repos — stay plain files.
+The store stays open across a logout, so only the first unlock after a boot restarts KWallet's daemons.
 
 Once for the machine, **before the first switch to ADR-0028**, with the store open and Brave (and
 anything else that uses the wallet) closed — KWallet moves into the store:
@@ -78,8 +80,9 @@ sudo chown root:root ~/.local/share/kwalletd && sudo chmod 0755 ~/.local/share/k
 sudo chattr +i ~/.local/share/kwalletd
 ```
 
-Then switch, log out and in, touch: `nixsurfer-unlock` says whether KWallet lists the wallet. Then
-the client's first login (its window), and the vault folders.
+Then switch, log out and in, and give the wallet an empty password in KWallet Manager — the store
+protects it now (Daniel, 2026-10-29). Then the client's first login (its window) — **not** its default
+local folder `~/Nextcloud`, which is the on-demand mount — with the account's root to `~/NCRepoSync`.
 
 ## How updates work (day-2)
 

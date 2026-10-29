@@ -76,7 +76,7 @@ from rich.table import Table
 from rich.text import Text
 
 # ── this machine ── the NixMain copy differs from this file here (see the top) ──
-# The tree the Nextcloud desktop client keeps, one sync folder per vault, on the root disk
+# The tree the Nextcloud desktop client keeps (one connection, the account's root to ~/NCRepoSync), on the root disk
 # (/home, always mounted). Both handed over by modules/obsidian-vault.nix, which spells them once.
 REPOS_DIR = Path(os.environ["NC_REPO_SYNC_TREE"])
 MOUNT = os.environ["NC_REPO_SYNC_MOUNT"]
@@ -133,8 +133,8 @@ ATTACH_IDLE_WAIT = 300        # seconds --attach waits for the client to finish 
 
 # The Nextcloud client's own files at the root of each folder it syncs: its journal and
 # its log (measured on NixMain: .sync_<id>.db with -wal and -shm, .nextcloudsync.log; the
-# older names too). NixMain syncs the whole account, so they sit above every repo;
-# nixsurfer syncs one folder per vault, so they sit in the repo. They never reach git:
+# older names too). Both machines sync the account's root, so today they sit above every
+# repo; a sync folder set up for one repo would put them in it. They never reach git:
 # ignore_client_files lists them in the repo's info/exclude, which status, add, stash and
 # clean all honour, before any git step on it.
 CLIENT_FILES = ("/.sync_*.db*", "/._sync_*.db*", "/.nextcloudsync.log*", "/.owncloudsync.log*")

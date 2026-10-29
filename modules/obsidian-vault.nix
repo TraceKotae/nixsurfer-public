@@ -2,10 +2,10 @@
 # a vault picked in the launcher is synced before it opens and committed when Obsidian closes.
 #
 # The vaults reach this machine as they reach NixMain, Nextcloud and git in tandem. Nextcloud's
-# desktop client keeps their files — one sync folder per vault, set up in its window once:
-# /repositories/<bucket>/<vault> on the server to the same path under ~/Nextcloud-Manamesh-Daniel —
-# and each vault has a .git of its own that never syncs, built by `nc-repo-sync --attach` from the
-# origin its marker names. nc-repo-sync commits and pushes; obsidian-vault runs the sessions.
+# desktop client keeps their files — one connection, the account's root to ~/NCRepoSync, with what
+# it brings chosen in its window (Daniel, 2026-10-29: "lets keep it", "root is fine") — and each
+# vault has a .git of its own that never syncs, built by `nc-repo-sync --attach` from the origin
+# its marker names. nc-repo-sync commits and pushes; obsidian-vault runs the sessions.
 #
 # nc-repo-sync.py and obsidian-vault.py are COPIES of NixMain's (zaneyos modules/home/), by
 # Daniel's call (ADR-0028): both machines commit the same vault repos under the same rules, so a
@@ -18,9 +18,10 @@
 { config, lib, pkgs, ... }:
 let
   username = "daniel";
-  # NixMain's layout, which is the server's own paths (zaneyos ADR 0010: "their ending paths are
-  # identical"). Spelled here once; the programs get it through their wrappers.
-  tree = "/home/${username}/Nextcloud-Manamesh-Daniel/repositories";
+  # Where the client's connection puts the server's /repositories: the server's own paths below it,
+  # as on NixMain (zaneyos ADR 0010: "their ending paths are identical"). Spelled here once; the
+  # programs get it through their wrappers. The client chose the folder, so it must match its window.
+  tree = "/home/${username}/NCRepoSync/repositories";
   storeMount = config.nixsurfer.credentialStore.mountPoint;
 
   py = name: deps: env:
