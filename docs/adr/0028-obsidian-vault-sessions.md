@@ -1,0 +1,104 @@
+# 28. Obsidian vault sessions on nixsurfer — Nextcloud and git in tandem, as on NixMain
+
+- Status: Accepted — decided by Daniel 2026-10-29, in manamesh's ad-hoc Obsidian-vault session;
+  not yet validated on the device
+- Date: 2026-10-29
+- Deciders: Daniel
+- Amends: ADR-0010 (its premise that the disk holds no sensitive data), ADR-0022 §9 (KWallet now
+  lives in the store; and the login does unlock it today), ADR-0002 (two programs are carried as
+  copies of NixMain's)
+
+## Context
+
+On NixMain a vault is one pick in the launcher: it is synced, opened in Obsidian, and committed
+when Obsidian closes (zaneyos ADR 0010). That rests on Nextcloud and git working in tandem: the
+desktop client keeps the vaults' files — which the phone edits through Nextcloud — and each vault
+has a `.git` of its own, which never syncs, that `nc-repo-sync` commits and pushes. Daniel asked
+for the same here: *"replicate nixmains setup where nextcloud and git work in tandem"*. This
+machine had only the on-demand mount (ADR-0026), no Obsidian, no sync client, no vault.
+
+Measured on 2026-10-29: the eight vaults are about 3.7 GB of files and 3.6 GB of git, of which
+`obsidian-private` is 6.7 GB; the disk had 75 GB free. Every vault is on gitlab.manamesh.org,
+which glab's credential helper already serves here, as on NixMain. KWallet holds Brave's cookie
+key, and the screen locker's PAM step opens it (`ksecretd --pam-login`) — ADR-0022 §9's "this
+machine's login does not even unlock it" no longer holds.
+
+A second machine committing the same vaults is a new case for the sync: Nextcloud brings each
+machine's files to the other before git brings its commits. Fired in a scratch repo, a note
+committed on one machine and delivered to the other made `nc-repo-sync` fail. NixMain's copy
+learned that first (zaneyos ADR 0005, second amendment): what origin already has is taken in
+before anything counts as a local change.
+
+## Decision
+
+Daniel's calls, 2026-10-29: *"perhaps just installing the regular sync client and just syncing
+individual repos with it might be the easiest. We can then use the same guards as nixmain"*; then,
+asked: KWallet **into the store**, **one folder per vault**, the vaults on the **plain disk, like
+NixMain**, and **a copy in nixsurfer** of NixMain's two programs.
+
+1. **The regular desktop client, one sync folder per vault.** `/repositories/<bucket>/<vault>` on
+   the server syncs to the same path under `~/Nextcloud-Manamesh-Daniel` — NixMain's layout, which
+   is the server's own. Each folder is added in the client's window once; a new vault is one more.
+   `.git/` is in the client's declared exclude list, so a vault's git never syncs.
+2. **The client starts with the store.** Its login lives in KWallet, and KWallet in the store
+   (`~/.local/share/kwalletd`, bound like `~/.ssh`), so `nixsurfer-unlock` starts it, as it starts
+   the mount; at a keyless login it is skipped. Its own autostart entry, which it writes at its
+   first run, is owned here and hidden, as on NixMain.
+3. **KWallet's daemons are restarted after a fresh open.** They start at login and read the empty
+   plain-disk folder, so `nixsurfer-unlock` stops them — only processes that are KWallet's — and
+   wakes fresh ones over D-Bus, which read the wallet in the store; it then asks KWallet whether it
+   lists the wallet, and says so if not. NixMain's keyring dance, for KWallet; unmeasured until the
+   first open after this lands. Whether the wallet keeps a password of its own once the store
+   protects it is Daniel's open call.
+4. **Each vault gets its `.git` from the origin its marker names** (`nc-repo-sync --attach`): the
+   files stay as Nextcloud brought them, HEAD goes to origin, and what is here and not in origin
+   shows as changes. It waits for the client to be idle — a folder still arriving would read as
+   deletions — and runs after every open of the store and before every sync.
+5. **The sessions are NixMain's:** `obsidian-vault` writes a launcher entry per vault, a pick runs
+   `vault-sync` — the store if it is closed, the attach, `nc-repo-sync` for that vault, the entries
+   — then opens it in `obsidian-session.service`, whose `ExecStopPost` lists the vault's own
+   changes and asks: y, Enter or 10 s commits and pushes, n discards. Plain Obsidian and
+   `obsidian://` links go through the session.
+6. **`nc-repo-sync.py` and `obsidian-vault.py` are copies of NixMain's.** Both machines commit the
+   same vault repos under the same rules, so **a fix made in one copy may be needed in the other
+   — change both, never one.** Each file says so at its top, with the `diff` that compares them;
+   they differ only in their machine block (the tree, the sync steps) and in the comments naming
+   each machine's tools.
+
+## Consequences
+
+- A vault opens with one pick here too, and its edits are in git when Obsidian closes, unless n.
+- **The plain disk now holds the vaults** — private notes among them. ADR-0010's "there is no
+  sensitive data at rest" no longer holds; keeping them outside the store is Daniel's call.
+- **Brave started before the touch cannot read its cookie key**, as on NixMain (zaneyos ADR-0006).
+  At a keyless login the wallet is not there at all.
+- **The first move of the wallet into the store is by hand, before this generation is switched
+  to:** with the store open, and Brave and anything else using the wallet closed, its files go into
+  `/var/lib/nixsurfer-store/kwalletd` (daniel, 0700) and the plain folder is left empty, root's,
+  0755 and immutable — otherwise the next `nixsurfer-unlock` refuses (a mountpoint that is not
+  empty), and a switch with the store open finds no directory to bind. Then a fresh login.
+- The client's journal and log sit at each vault's root; `nc-repo-sync` keeps them out of git.
+- The first attach of `obsidian-private` fetches about 3.3 GB, in the background after an unlock.
+- Two machines commit the vaults: a note changed on both in different places is merged; the same
+  lines changed on both go to a conflict branch for a hand, each machine keeping its own version.
+
+## Alternatives considered
+
+- **`nextcloudcmd` instead of the desktop client:** the same sync engine, run as a command, with
+  the password from the store and no wallet. Daniel chose the regular client and NixMain's guards.
+- **The vaults in an encrypted image opened by the same touch:** rejected — the plain disk, like
+  NixMain.
+- **One shared source for both machines, vendored like nextcloud-ondemand (ADR-0026):** rejected —
+  a copy, with the warning in both.
+- **One sync folder on `repositories/` with the code repos unticked:** new vaults would arrive by
+  themselves, but so would every new small code repo.
+- **Obsidian on the on-demand mount:** no git there, and no change notices through rclone.
+
+## File map
+
+- `modules/obsidian-vault.nix` — the client, the tree, the attach, the session, `vault-sync`, the
+  Obsidian entry; `modules/obsidian-vault.py` and `modules/nc-repo-sync.py` — the copies.
+- `modules/credential-store.nix` — the KWallet bind and `nixsurfer.credentialStore.userUnits`;
+  `modules/nixsurfer-unlock.py` — the restart of KWallet's daemons after a fresh open.
+- NixMain: zaneyos `modules/home/obsidian-vault.{nix,py}`, `modules/home/nc-repo-sync.py`, ADR 0010
+  and ADR 0005's second amendment.

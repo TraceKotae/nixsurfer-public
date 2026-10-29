@@ -2,12 +2,14 @@
 #
 # The disk is not encrypted (ADR-0010) and the tablet travels in a bag, so everything on it that
 # opens the estate — the admin SSH key, glab's two forge tokens, gh's GitHub token, the mesh
-# identity and the Nextcloud app password — lives in ONE LUKS2 file, opened with a FIDO2 touch after login and
+# identity, the Nextcloud app password and, since ADR-0028, KWallet with the desktop client's login
+# in it — lives in ONE LUKS2 file, opened with a FIDO2 touch after login and
 # mounted IN PLACE over the directories programs already use. Nothing opens it at boot:
 # `nixsurfer-unlock` runs first in the login terminal, ahead of the update engine.
 #
-# The mechanism is NixMain's (zaneyos ADR-0006), re-derived rather than copied (ADR-0001): no
-# keyring dance (KWallet stays outside the store, ADR-0022 §9) and no wait loop for a key.
+# The mechanism is NixMain's (zaneyos ADR-0006), re-derived rather than copied (ADR-0001), with no
+# wait loop for a key. KWallet's daemons start at login, before the store, so nixsurfer-unlock
+# restarts them once it has opened it — NixMain's keyring dance, for KWallet (ADR-0028).
 #
 # All stock systemd:
 #   crypttab `noauto` → systemd-cryptsetup@nixsurfer\x2dstore.service. Not wanted at boot; the
@@ -58,11 +60,15 @@ let
   # both needed before the store can open, and the engine must keep working without it (ADR-0003).
   # The Nextcloud app password is not bound either; it moved INTO the store and configuration.nix
   # points the account at it (nixsurfer.credentialStore.mountPoint below).
+  # KWallet joined 2026-10-29 (ADR-0028): the desktop client keeps its login there, and so does
+  # Brave its cookie key — which, as on NixMain, a Brave started before the touch cannot read.
+  walletDir = "${home}/.local/share/kwalletd";
   binds = {
     ${nbClient.dir.state} = "netbird-mesh";
     "${home}/.ssh" = "ssh";
     "${home}/.config/glab-cli" = "glab-cli";
     "${home}/.config/gh" = "gh";
+    ${walletDir} = "kwalletd";
   };
   mountPoints = [ mountPoint ] ++ lib.attrNames binds;
   wants = [ nbUnit ]; # started with the store; nixsurfer-unlock reports any that did not
@@ -70,13 +76,16 @@ let
   cryptUnit = "systemd-cryptsetup@${utils.escapeSystemdPath name}.service";
 
   # The Nextcloud mounts read their app password from inside the store, so they cannot run before
-  # it opens. A ConditionPathIsMountPoint makes systemd SKIP them at a keyless login (skipped, not
-  # failed — no red unit for an ordinary tablet boot); nixsurfer-unlock starts them after opening.
+  # it opens; so do the user units other modules name in nixsurfer.credentialStore.userUnits (the
+  # desktop client, whose login is in KWallet). A ConditionPathIsMountPoint makes systemd SKIP them
+  # at a keyless login (skipped, not failed — no red unit for an ordinary tablet boot);
+  # nixsurfer-unlock starts them after opening.
   ncAccounts = lib.optionals config.services.nextcloudOndemand.enable
     (lib.attrNames config.services.nextcloudOndemand.accounts);
   # Two dialects of the same name: the option tree keys on the BARE unit name and appends
   # .service itself, while systemctl wants the suffix. Resolved once, here.
-  ncNames = lib.concatMap (a: [ "nextcloud-mount-${a}" "nextcloud-progress-${a}" ]) ncAccounts;
+  ncNames = lib.concatMap (a: [ "nextcloud-mount-${a}" "nextcloud-progress-${a}" ]) ncAccounts
+    ++ config.nixsurfer.credentialStore.userUnits;
   ncUnits = map (u: "${u}.service") ncNames;
 
   # The names the unlock needs are handed over here, resolved once at eval — never spelled in the .py.
@@ -98,7 +107,8 @@ let
           --set NIXSURFER_STORE_CRYPT_UNIT ${lib.escapeShellArg cryptUnit} \
           --set NIXSURFER_STORE_MOUNTPOINTS ${lib.escapeShellArg (lib.concatStringsSep ":" mountPoints)} \
           --set NIXSURFER_STORE_WANTS ${lib.escapeShellArg (lib.concatStringsSep ":" wants)} \
-          --set NIXSURFER_STORE_USER_UNITS ${lib.escapeShellArg (lib.concatStringsSep ":" ncUnits)}
+          --set NIXSURFER_STORE_USER_UNITS ${lib.escapeShellArg (lib.concatStringsSep ":" ncUnits)} \
+          --set NIXSURFER_STORE_WALLET_DIR ${lib.escapeShellArg walletDir}
       '';
     };
 in
@@ -109,6 +119,14 @@ in
     readOnly = true;
     default = mountPoint;
     description = "Where the credential store mounts once opened (ADR-0022). Read-only.";
+  };
+  options.nixsurfer.credentialStore.userUnits = lib.mkOption {
+    type = lib.types.listOf lib.types.str;
+    default = [ ];
+    description = ''
+      User units (bare names) that need what the store holds: skipped at a keyless login, started
+      by nixsurfer-unlock once the store is open (ADR-0028).
+    '';
   };
 
   config = {
@@ -183,6 +201,7 @@ in
     nix.settings.build-dir = "/var/lib/nix-build";
     # nixsurfer-unlock runs first in the login terminal (modules/update-engine.nix preLaunch).
     environment.systemPackages = [ unlock ];
+    system.build.nixsurferUnlock = unlock; # built by a flake check: a broken unlock keeps the store shut
     nixsurfer.updateEngine.preLaunch = "${unlock}/bin/nixsurfer-unlock";
   };
 }

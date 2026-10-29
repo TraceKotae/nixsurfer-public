@@ -72,6 +72,11 @@
         nix-flatpak.nixosModules.nix-flatpak
         ./modules/flatpak.nix
 
+        # Obsidian in vault sessions, as on NixMain: the vaults kept by the Nextcloud desktop
+        # client, committed with git, a vault picked in the launcher synced before it opens and
+        # committed when Obsidian closes. Its two programs are copies of NixMain's (ADR-0028).
+        ./modules/obsidian-vault.nix
+
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.
         # Dirty/unset → "dirty" (never a 40-hex rev) ⇒ the first login prompts once, then
@@ -105,6 +110,12 @@
     # CI also BUILDS the engine (shellcheck + flake8 run at build time, ADR-0018) — a Renovate
     # bump that breaks the scripts' toolchain fails the PR gate instead of the device.
     checks.x86_64-linux.engine = self.packages.x86_64-linux.engine;
+
+    # ...and the vault programs and the unlock, for the same reason (ADR-0028): nc-repo-sync.py and
+    # obsidian-vault.py are copies of NixMain's, brought over by hand, and a copy that no longer
+    # passes flake8 — or an unlock that does not build — would otherwise first fail on the device.
+    checks.x86_64-linux.obsidian-vault = self.nixosConfigurations.nixsurfer.config.system.build.obsidianVault;
+    checks.x86_64-linux.nixsurfer-unlock = self.nixosConfigurations.nixsurfer.config.system.build.nixsurferUnlock;
 
     # ...and BUILDS the claude-code pin (the overlay in configuration.nix) — which is the thing that
     # lets Renovate automerge its own bumps of that pin: the custom manager rewrites the version

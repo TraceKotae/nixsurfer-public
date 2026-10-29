@@ -31,6 +31,8 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 | `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
 | `modules/credential-store.nix` | The LUKS2 credential store a YubiKey touch opens after login, and `nixsurfer-unlock` (ADR-0022). |
 | `modules/flatpak.nix` | The one Flathub app (the Bambu slicer) and the wiring that keeps Flathub out of activations (ADR-0024). |
+| `modules/obsidian-vault.nix` | Obsidian in vault sessions, as on NixMain: the Nextcloud desktop client, `vault-sync`, the session unit (ADR-0028). |
+| `modules/obsidian-vault.py`, `modules/nc-repo-sync.py` | **Copies of NixMain's** (zaneyos `modules/home/`): a fix in one may be needed in the other — change both (ADR-0028). |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`.
@@ -47,6 +49,37 @@ programs already use — and nothing on the disk opens a box or a secret without
 token; `nixsurfer-unlock` runs first in the login terminal and opens all of them with one
 touch. The store closes when the machine reboots. Its recovery key lives only in manamesh
 (`secrets/nixsurfer-store.yaml`); losing both YubiKeys is that repo's break-glass problem.
+Since ADR-0028 KWallet lives there too, so a Brave started before the touch cannot read its
+cookie key — as on NixMain.
+
+## Obsidian vaults (ADR-0028)
+
+Type `vault` in the launcher: each vault has an entry ("Vault · Daily"). A pick syncs that vault
+(the touch first, if the store is closed), opens it in Obsidian, and when Obsidian closes lists the
+vault's own changes — y, Enter or 10 s commits and pushes them, n sets them aside in git stash. It is
+NixMain's setup: Nextcloud's desktop client keeps the vaults' files in
+`~/Nextcloud-Manamesh-Daniel/repositories/<bucket>/<vault>`, and each vault has a `.git` of its own
+that never syncs. `nc-repo-sync.py` and `obsidian-vault.py` are **copies of NixMain's** — a fix in
+one may be needed in the other; `diff` them before changing either (each says how at its top).
+
+Once per vault, by hand: add its folder in the Nextcloud client (`/repositories/<bucket>/<vault>` to
+the same path under `~/Nextcloud-Manamesh-Daniel`). The rest follows: after the next unlock or pick
+the folder gets its `.git` (`nc-repo-sync --attach`, once the client is idle) and its entry.
+
+Once for the machine, **before the first switch to ADR-0028**, with the store open and Brave (and
+anything else that uses the wallet) closed — KWallet moves into the store:
+
+```sh
+pkill -x .kwalletd6-wrapped; pkill -x .ksecretd-wrapped
+sudo install -d -o daniel -g users -m 0700 /var/lib/nixsurfer-store/kwalletd
+cp -a ~/.local/share/kwalletd/* /var/lib/nixsurfer-store/kwalletd/   # the files: `/.` would copy the folder's 0755 too
+diff -r ~/.local/share/kwalletd /var/lib/nixsurfer-store/kwalletd && rm ~/.local/share/kwalletd/*
+sudo chown root:root ~/.local/share/kwalletd && sudo chmod 0755 ~/.local/share/kwalletd
+sudo chattr +i ~/.local/share/kwalletd
+```
+
+Then switch, log out and in, touch: `nixsurfer-unlock` says whether KWallet lists the wallet. Then
+the client's first login (its window), and the vault folders.
 
 ## How updates work (day-2)
 

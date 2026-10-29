@@ -7,10 +7,11 @@ and how it mounts is declared in modules/credential-store.nix — this program a
 the target and reports what it did. Every name it uses arrives from that module through the
 environment, so no path or unit name is spelled twice.
 
-Deliberately unlike NixMain's (zaneyos modules/core/credential-store): no wait loop for a key
-and no keyring dance. On a tablet the key being plugged in IS the intent — no key means an
-ordinary keyless login, not a problem to wait out — and KWallet stays outside the store
-(ADR-0022 §9), so there is no secret-service daemon to restart.
+Deliberately unlike NixMain's (zaneyos modules/core/credential-store): no wait loop for a key.
+On a tablet the key being plugged in IS the intent — no key means an ordinary keyless login, not
+a problem to wait out. Since ADR-0028 KWallet lives in the store, and its daemons start at login,
+before the store — so, as NixMain does with its keyring, a fresh open stops them (only processes
+that are KWallet's) and wakes fresh ones over D-Bus, which read the wallet in the store.
 
 Exit codes:
   0   the store is open — now, or it already was
@@ -37,9 +38,16 @@ CRYPT_UNIT = os.environ["NIXSURFER_STORE_CRYPT_UNIT"]
 MOUNTPOINTS = os.environ["NIXSURFER_STORE_MOUNTPOINTS"].split(":")
 WANTS = os.environ["NIXSURFER_STORE_WANTS"].split(":")
 USER_UNITS = [u for u in os.environ["NIXSURFER_STORE_USER_UNITS"].split(":") if u]
+WALLET_DIR = os.environ["NIXSURFER_STORE_WALLET_DIR"]
 
 ACCENT = "#87d7d7"
 OPEN_TIMEOUT = 120  # seconds for systemd to open and mount the store; the touch happens inside
+# KWallet's daemons by the bus names they own (measured on KWallet 6.26: ksecretd holds the Secret
+# Service, kwalletd6 the KWallet API) and the names their wrapped binaries run under. Each is woken
+# again through a name D-Bus can activate: kwalletd6 its own, ksecretd secretservicecompat.
+WALLET_DAEMONS = (("org.kde.kwalletd6", "kwalletd6", "org.kde.kwalletd6"),
+                  ("org.freedesktop.secrets", "ksecretd", "org.kde.secretservicecompat"))
+WALLET = "kdewallet"
 
 console = Console()
 
@@ -154,6 +162,46 @@ def after_open() -> list[str]:
     return notes
 
 
+def bus_pid(name: str) -> int | None:
+    rc, out = run(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                   "org.freedesktop.DBus", "GetConnectionUnixProcessID", "s", name], timeout=10)
+    words = out.split()
+    return int(words[1]) if rc == 0 and len(words) == 2 and words[1].isdigit() else None
+
+
+def restart_wallet() -> list[str]:
+    """KWallet's daemons started at login, before the store, and read the empty plain-disk folder
+    under the wallet's bind. Stop each — only after checking it IS KWallet's — and wake a fresh one,
+    which reads the wallet in the store; then ask kwalletd6 whether it sees it. Returns notes."""
+    notes: list[str] = []
+    for name, binary, _ in WALLET_DAEMONS:
+        pid = bus_pid(name)
+        if pid is None:
+            continue  # not running: the first request starts it, reading the store
+        try:
+            exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+        except OSError as e:
+            notes.append(f"{name}: pid {pid} unread ({e.strerror}) — not stopped; a relogin reads the wallet")
+            continue
+        if exe not in (binary, f".{binary}-wrapped"):
+            notes.append(f"{name} is held by {exe}, not KWallet's {binary} — not stopped")
+            continue
+        os.kill(pid, 15)
+        for _ in range(50):
+            if bus_pid(name) is None:
+                break
+            time.sleep(0.1)
+        else:
+            notes.append(f"{name}: {binary} did not let go of the name — the wallet may not be read")
+    for _, _, wake in WALLET_DAEMONS:
+        run(["busctl", "--user", "call", wake, "/", "org.freedesktop.DBus.Peer", "Ping"], timeout=20)
+    rc, out = run(["busctl", "--user", "call", "org.kde.kwalletd6", "/modules/kwalletd6",
+                   "org.kde.KWallet", "wallets"], timeout=20)
+    if rc != 0 or f'"{WALLET}"' not in out:
+        notes.append(f"KWallet does not list {WALLET} after the restart: {out.strip() or f'exit {rc}'}")
+    return notes
+
+
 def finish(notes: list[str]) -> int:
     for n in notes:
         say("↑", "yellow", n)
@@ -186,7 +234,9 @@ def main() -> int:
     if not open_store():
         return 1
     say("✓", "green", "store open")
-    return finish(after_open() + warned)
+    # before the user units: the desktop client reads its login from the wallet when it starts
+    wallet = restart_wallet() if os.path.ismount(WALLET_DIR) else [f"{WALLET_DIR} is not mounted"]
+    return finish(wallet + after_open() + warned)
 
 
 if __name__ == "__main__":
