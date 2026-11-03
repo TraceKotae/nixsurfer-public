@@ -703,6 +703,16 @@
     # (the bundle, NOT bin/claude — that one is a 20 KB makeBinaryWrapper ELF and greps as absent).
     # The policy tier is the one place a /config edit cannot undo the key.
     autoMemoryEnabled = false;
+    # Idle compaction: a conversation of 200K+ tokens left idle for about 54 minutes is summarised
+    # before its one-hour prompt cache expires, so the next message does not re-read all of it.
+    # Off by Daniel's call (2026-11-03). This machine's transcripts hold six (2026-10-17 to 11-03,
+    # every one in a manamesh session), each fired between turns — so the session had no turn in
+    # which to write the handover manamesh asks for before a compaction. What off costs: the first
+    # message after an hour away re-reads the whole conversation uncached. `true` would not turn it
+    # on (Anthropic's rollout decides that); the key can only refuse it, and from this tier it also
+    # hides /config's toggle. Re-checked in the pinned bundle like autoMemoryEnabled above:
+    #   grep -ac idleCompaction "$(dirname "$(readlink -f "$(command -v claude)")")/.claude-wrapped"
+    idleCompaction = false;
   };
 
   # Session resuming has no settings key — it is CLI-only (`--continue` takes the most recent
