@@ -145,3 +145,20 @@ brings chosen in its window — not a folder per vault (decision 1). Daniel, ask
 - **What it took on the way:** this machine had no git identity (#90); the git template's LFS
   hook made each attach report failure after it had succeeded (#89); the client's folder was one
   connection at the account's root, not a folder per vault (#88).
+
+## Revision (2026-11-04): Obsidian's code cache goes when its build changes
+
+On NixMain every vault session of 2026-11-04 opened a grey window: Electron 43.8.3 ran the scripts
+43.7.11 had compiled into `~/.config/obsidian/Code Cache`, which V8 takes as its own because the
+two are the same V8. The evidence is zaneyos ADR 0010's amendment of that date. This machine was
+next (measured 2026-11-04): its 24 cached scripts date from its last session, 2026-10-29 22:08, on
+a generation wrapping 43.7.11, and it has run 43.8.3 since 2026-11-03 — the same Obsidian store
+path as NixMain. Daniel: *"yes add it - to both nixmain and nixsurfer"*.
+
+- **The copy of `obsidian-vault.py` takes NixMain's `code-cache` command**, the same hunks, so the
+  copies' `diff` is what it was.
+- **`obsidian-session.service` runs it before Obsidian** (`ExecStartPre`), on the path its
+  `ExecStart` runs. The cache goes when that path resolves to another store path than the one in
+  `~/.local/state/obsidian-vault/code-cache-build`, or when none is recorded, so the first session
+  after this lands clears the cache from 2026-10-29. A clear that fails refuses the start, with a
+  notification and a `sessions.log` line.

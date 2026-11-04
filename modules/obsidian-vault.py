@@ -6,6 +6,8 @@ committed when Obsidian closes (ADR 0010).
                                 launcher entry runs in kitty (obsidian-vault-start)
   obsidian-vault launch [URI]   plain Obsidian and obsidian:// links (obsidian.desktop):
                                 join the session, or start one, picking no vault
+  obsidian-vault code-cache BIN obsidian-session.service's ExecStartPre: Obsidian's code cache
+                                goes when BIN, the Obsidian the unit starts, is another build
   obsidian-vault close          obsidian-session.service's ExecStopPost: commit and push the
                                 vaults picked during the session that just ended
   obsidian-vault commit VAULT…  close's window: each vault's changes listed and a 10 s question —
@@ -28,6 +30,9 @@ instead of starting an Obsidian of its own. A vault is opened by its ID in Obsid
 registry, never by name: Obsidian matches a name against the folder's name, and every
 campaign vault's folder is named `vault`. A vault Obsidian has not seen is added to the
 registry while Obsidian is closed, the only time it reads the file.
+
+Before each start the unit runs `code-cache`: the scripts Electron compiled are kept only
+for the build that compiled them, because V8 alone cannot tell two builds of one V8 apart.
 
 The changes listed at close are the vault's own: nc-repo-sync --changes fetches origin first
 and takes in what it already has, because another machine's commit reaches this tree through
@@ -53,6 +58,7 @@ import os
 import re
 import secrets
 import select
+import shutil
 import socket
 import subprocess
 import sys
@@ -91,6 +97,8 @@ REGISTRY = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config") / "obsidi
 APPS = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local/share") / "applications"
 ENTRY = "obsidian-vault-"          # applications/obsidian-vault-<vault>.desktop is ours
 LOG = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "obsidian-vault" / "sessions.log"
+CODE_CACHE = REGISTRY.parent / "Code Cache"    # the scripts Obsidian's Electron compiled (V8's code cache)
+CACHE_BUILD = LOG.parent / "code-cache-build"  # the Obsidian build CODE_CACHE was compiled by
 # Obsidian's own processes: Electron started on Obsidian's app.asar, its flags before it — Chromium
 # moves its switches first (measured: the session's main process reads `…/electron
 # --ozone-platform=wayland … …/share/obsidian/app.asar`). Anchored on Electron, because a bare
@@ -501,6 +509,49 @@ def cmd_launch(uri: str | None) -> int:
     return 0
 
 
+def cmd_code_cache(obsidian: str) -> int:
+    """ExecStartPre of obsidian-session.service: Obsidian's code cache goes when the build about
+    to start is not the one that compiled it. Electron keeps the scripts V8 compiled in
+    CODE_CACHE, and V8 checks only its own version and flags before it runs one. Electron
+    43.7.11 and 43.8.3 share both, so on 2026-11-04 the cache 43.7.11 had written ran under
+    43.8.3, Obsidian drew nothing, and its window stayed grey (zaneyos ADR 0010, amended). The
+    build is the store path `obsidian` resolves to — Obsidian's package, whose wrapper names its
+    Electron — and CACHE_BUILD holds the one the cache was compiled by. One not recorded counts
+    as another: a clear costs only a slower start. A clear that fails refuses the start: the
+    unit fails, and the notification says why."""
+    build = os.path.realpath(obsidian)
+    if not os.path.isfile(build):
+        msg = f"{obsidian}: no such file — the session's Obsidian is missing"
+        print(msg, file=sys.stderr)  # the unit's journal
+        notify("Obsidian did not start", msg)
+        logline(msg)
+        return 1
+    try:
+        was = CACHE_BUILD.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        was = "not recorded"
+    except OSError as err:
+        was = f"unreadable: {err}"
+    if was == build:
+        return 0
+    had = CODE_CACHE.exists()
+    try:
+        if had:
+            shutil.rmtree(CODE_CACHE)
+        CACHE_BUILD.parent.mkdir(parents=True, exist_ok=True)
+        CACHE_BUILD.write_text(f"{build}\n", encoding="utf-8")
+    except OSError as err:
+        msg = f"Obsidian's code cache was not cleared for {build}: {err}"
+        print(msg, file=sys.stderr)  # the unit's journal
+        notify("Obsidian did not start", msg)
+        logline(msg)
+        return 1
+    msg = f"Obsidian is {build} (was {was}): " + ("its code cache cleared" if had else "it had no code cache")
+    print(msg)
+    logline(msg)
+    return 0
+
+
 def cmd_close() -> int:
     """ExecStopPost of obsidian-session.service: the session is over. Commit and push the
     vaults picked during it, in a window of their own."""
@@ -583,6 +634,8 @@ def main() -> int:
     sub.add_parser("open", help="sync a vault, then open it in the session").add_argument("vault")
     sub.add_parser("launch", help="plain Obsidian and obsidian:// links: into the session, "
                                   "picking no vault").add_argument("uri", nargs="?")
+    sub.add_parser("code-cache", help="the session unit's ExecStartPre: drop Obsidian's code cache "
+                                      "when BIN is another build").add_argument("bin", metavar="BIN")
     sub.add_parser("close", help="the session unit's ExecStopPost: commit the vaults picked")
     sub.add_parser("commit", help="close's window: the commit of these vaults").add_argument("vaults", nargs="+")
     a = ap.parse_args()
@@ -592,6 +645,8 @@ def main() -> int:
         return cmd_open(a.vault)
     if a.cmd == "launch":
         return cmd_launch(a.uri)
+    if a.cmd == "code-cache":
+        return cmd_code_cache(a.bin)
     if a.cmd == "close":
         return cmd_close()
     return cmd_commit(a.vaults)

@@ -23,6 +23,8 @@ let
   # programs get it through their wrappers. The client chose the folder, so it must match its window.
   tree = "/home/${username}/NCRepoSync/repositories";
   storeMount = config.nixsurfer.credentialStore.mountPoint;
+  # The Obsidian the session runs, and whose build its code cache is kept for: the system's.
+  obsidian = "/run/current-system/sw/bin/obsidian";
 
   py = name: deps: env:
     let
@@ -224,6 +226,9 @@ in
   # with, before it starts the unit; an empty URI starts Obsidian as it is. A switch does not
   # restart a running user unit, so a session survives an update. 30 min bounds a commit window
   # that stays open on a failure. PATH: the commit window's kitty runs obsidian-vault by name.
+  # ExecStartPre: Obsidian's code cache goes when the Obsidian above is another build than the one
+  # that compiled it — on NixMain, Electron 43.7.11's ran under 43.8.3 and drew a grey window
+  # (ADR-0028, revision of 2026-11-04). A clear that fails refuses the start and says why.
   systemd.user.services.obsidian-session = {
     description = "Obsidian, as a vault session (obsidian-vault, ADR-0028)";
     partOf = [ "graphical-session.target" ];
@@ -231,7 +236,8 @@ in
     path = [ "/run/current-system/sw" ];
     serviceConfig = {
       EnvironmentFile = "%t/obsidian-vault/start.env";
-      ExecStart = "/run/current-system/sw/bin/obsidian $OBSIDIAN_URI";
+      ExecStartPre = "${obsidianVault}/bin/obsidian-vault code-cache ${obsidian}";
+      ExecStart = "${obsidian} $OBSIDIAN_URI";
       ExecStopPost = "${obsidianVault}/bin/obsidian-vault close";
       TimeoutStopSec = "30min";
     };
