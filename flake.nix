@@ -124,5 +124,16 @@
     # next login. Taken from the host's own pkgs on purpose: that set carries both the overlay and
     # allowUnfree, neither of which legacyPackages (used above) has — claude-code's licence is unfree.
     checks.x86_64-linux.claude-code = self.nixosConfigurations.nixsurfer.pkgs.claude-code;
+
+    # ...and EVALUATES the whole system. `nix flake check` alone only asks whether the system IS a
+    # derivation, which never computes its build plan, and none of the checks above reaches the
+    # system's packages: lock maintenance #99 (2026-11-06) moved nixpkgs past the removal of brave,
+    # went green, was merged, and every install after it failed on the device with "brave has been
+    # removed from nixpkgs" (fleet-logs, 2026-11-08 and 11-10). Forcing the toplevel's drvPath
+    # evaluates every derivation the system would build — a throw, a removed attribute, a failed
+    # assertion or meta check reds the gate — and builds none of them: the output is that one path,
+    # as text, its context discarded so nothing of the system has to be in the store.
+    checks.x86_64-linux.system-evaluates = nixpkgs.legacyPackages.x86_64-linux.writeText "nixsurfer-system-drv"
+      (builtins.unsafeDiscardStringContext self.nixosConfigurations.nixsurfer.config.system.build.toplevel.drvPath);
   };
 }

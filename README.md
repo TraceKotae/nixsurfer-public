@@ -125,7 +125,9 @@ purpose. The login terminal never passes `-y`.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock`, opens a PR and merges it once its check is green (ADR-0015), and the next login offers
-whatever is on `main` like any other commit. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
+whatever is on `main` like any other commit. Green means the system *evaluates* — every package it
+would build is worked out, none is built — since #99 merged green over a package nixpkgs had removed
+(brave, 2026-11-06) and every install after it failed on the tablet. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
 missed weeks instead of promising a cadence it cannot observe. The same producer keeps `claude-code`
 pinned ahead of nixpkgs: a custom manager bumps the version marker in `configuration.nix`, a post-upgrade
 task rewrites its digest, and `flake check` builds the pin before the PR can merge. Renovate's window is
