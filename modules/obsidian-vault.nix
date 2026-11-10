@@ -60,8 +60,9 @@ let
 
   # obsidian-vault's SYNC here — what SUPER+X's steps are on NixMain. The credential store if it
   # is closed (one touch; nixsurfer-unlock's exit is passed on: 2 no key, so nothing ran, 1
-  # refused), a .git for any vault folder that came without one, the sync of the vaults named,
-  # the launcher entries. The window is held on a failure, as NixMain's orchestrator holds it.
+  # refused; 10 is open with a note on screen, and the sync goes on), a .git for any vault folder
+  # that came without one, the sync of the vaults named, the launcher entries. The window is held
+  # on a failure, as NixMain's orchestrator holds it.
   vaultSync = pkgs.writeShellApplication {
     name = "vault-sync";
     runtimeInputs = [ pkgs.util-linux ];
@@ -70,7 +71,7 @@ let
       if ! mountpoint -q ${storeMount}; then
         rc=0
         nixsurfer-unlock || rc=$?
-        if [ "$rc" -ne 0 ]; then hold; exit "$rc"; fi
+        if [ "$rc" -ne 0 ] && [ "$rc" -ne 10 ]; then hold; exit "$rc"; fi
       fi
       ${ncRepoSync}/bin/nc-repo-sync --attach || true # a failed attach notifies; its vault waits
       rc=0

@@ -1,11 +1,11 @@
 """nixsurfer-update — login-triggered, consented system update (the user-facing half).
 
-Runs as the user at every Plasma login, and manually from any terminal. It owns the UX:
-a boot-settle countdown (kills the startup race), a network gate, the consent prompt,
-the post-consent engine self-bump (a changed engine is built first and this process
-execs into the new UI with --resume-apply, ADR-0018), and a live build view — a packages
-done/total progress bar plus download/compile stats, parsed from the nix internal-json
-feed the wrapper streams on stdout. Every PRIVILEGED step — the git pull with the
+The "update" step of the login orchestrator (modules/boot-orchestrator.py, ADR-0029), run as
+the user at every Plasma login, and runnable by hand from any terminal. It owns the UX: a
+network gate, the consent prompt, the post-consent engine self-bump (a changed engine is built
+first and this process execs into the new UI with --resume-apply, ADR-0018), and a live build
+view — a packages done/total progress bar plus download/compile stats, parsed from the nix
+internal-json feed the wrapper streams on stdout. Every PRIVILEGED step — the git pull with the
 read-only deploy key, the engine staging/hand-over, the sleep-inhibited build/activate/
 rollback, the fleet-logs ledger — runs in the root wrapper `nixsurfer-update-priv`,
 invoked passwordlessly via sudo. (ADR-0003/0004/0018.)
@@ -14,8 +14,8 @@ invoked passwordlessly via sudo. (ADR-0003/0004/0018.)
 no terminal and no keypress — an SSH session, or an agent reading the output. It grants
 nothing new; what it adds to that path is
 the self-bump and a readable result. It never reboots: a staged kernel is reported, because a
-reboot ends the caller before it can read the outcome. The login terminal never passes it —
-consent there is still the prompt (ADR-0003).
+reboot ends the caller before it can read the outcome. The login never passes it — consent
+there is still the prompt (ADR-0003).
 
 Two things on this screen exist because the update pipeline has stages this machine cannot see
 by comparing its revision to main (ADR-0025):
@@ -27,6 +27,20 @@ by comparing its revision to main (ADR-0025):
     one it comes back at the next login. What never happens by itself is a three-hour compile
     here. -y installs a pre-built update only (exit 3 otherwise); --build-locally says the other
     thing out loud.
+
+Exit codes — the login orchestrator's contract (ADR-0029; NixMain's, zaneyos ADR 0001), the same
+by hand and under -y:
+  0   nothing outstanding: up to date with main, or the update installed and live
+  10  something to look at: updates waiting upstream, a kernel staged for a reboot, or an update
+      not installed because it is not pre-built yet (it is offered again at the next login)
+  11  an update was offered and the answer was no
+  12  could not check — offline, GitHub out of reach: never passed off as up to date
+  3   -y only: nothing installed, because installing would have meant building here
+  1   failed: the check, or the install (the previous generation stays active)
+Under the orchestrator (NIXSURFER_ORCHESTRATED=1) a run ends at once, because the orchestrator
+holds its window while a step needs attention and closes it when none does. Run any other way it
+counts down before it exits, as it always has: the login window of a generation from before
+ADR-0029 closes the moment it exits, and a self-bumped engine still finishes its install there.
 
 Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py. PATH for sudo/systemctl is injected by
 the nix wrapper; the privileged wrapper signals via exit codes (0 ok · 2 reboot-pending · 1 fail).
@@ -59,12 +73,19 @@ from rich.table import Table
 from rich.text import Text
 
 PRIV = "/run/current-system/sw/bin/nixsurfer-update-priv"
-SETTLE_SECS = 10  # boot-settle countdown (matches nc-repo-sync); visible progress bar
 NET_TIMEOUT = 60  # wait this long for real GitHub reachability, then skip gracefully (offline)
 STALE_DAYS = 14  # two missed weekly bumps; past this the freshness line stops being dim (ADR-0015 §Revision)
+# Exit codes beside 0 and 1 — the login orchestrator's contract (ADR-0029, see the top):
+ATTENTION = 10  # something on this screen to look at: the orchestrator keeps it and holds the window
+DECLINED = 11  # an update was offered and the answer was no: a skip, not a failure
+UNCHECKED = 12  # could not check (offline): never passed off as up to date
 NOT_PREBUILT = 3  # exit code under -y: nothing installed, because installing would have meant building here
 WAIT_FOR_BUILDER = 300  # s to wait in place for msa2 after asking it, when no kernel is among the builds
 REPLAN_EVERY = 20  # s between two looks at whether it is done
+REBOOT_GRACE = 120  # s a requested reboot has to end this process before it says the reboot did not come
+# Set by the login orchestrator (modules/boot-orchestrator.py), whose window this run is in: it is held
+# while a step needs attention and closed when none does, so a goodbye countdown would only add a wait.
+ORCHESTRATED = os.environ.get("NIXSURFER_ORCHESTRATED") == "1"
 
 console = Console()
 
@@ -118,8 +139,8 @@ def row_panel(glyph, msg: str, title: str, border: str) -> Panel:
     return Panel(t, title=f"[bold]{title}[/]", title_align="left", border_style=border, padding=(0, 1))
 
 
-def countdown_bar(seconds: int, title: str, label: str, border: str = "cyan", done: str | None = None) -> None:
-    """A boxed countdown progress bar — shared by the boot-settle and the goodbye."""
+def countdown_bar(seconds: int, title: str, label: str, border: str = "cyan") -> None:
+    """A boxed countdown progress bar — the goodbye's."""
     if not console.is_terminal:
         time.sleep(min(seconds, 2))
         return
@@ -132,13 +153,14 @@ def countdown_bar(seconds: int, title: str, label: str, border: str = "cyan", do
             t.add_row(bar, Text(f"{s:2d}s  {label}", style="dim"))
             live.update(box(t, title, border))
             time.sleep(1)
-    if done:
-        console.print(box(Text(done, style="green"), title, "green"))
 
 
 def bye(code: int = 0, secs: int = 5) -> None:
-    """Goodbye countdown, then exit — the fullscreen autostart terminal closes with us."""
-    countdown_bar(secs, "goodbye", "closing this window…", border="magenta")
+    """Exit with `code`. Under the login orchestrator at once: it holds the window from the code.
+    Any other way after a goodbye countdown, so the last screen can be read before a window that
+    closes with this process goes (see the top)."""
+    if not ORCHESTRATED:
+        countdown_bar(secs, "goodbye", "closing this window…", border="magenta")
     sys.exit(code)
 
 
@@ -194,11 +216,8 @@ def confirm(question: str, default: bool = True) -> bool:
 
 
 # ── stages ────────────────────────────────────────────────────────────────────
-def settle(seconds: int) -> None:
-    """Boxed boot-settle bar — let the session/network finish coming up before we poke them."""
-    countdown_bar(seconds, "startup", "letting the system settle", border="cyan", done="✓ settled")
-
-
+# (The boot-settle countdown that stood here is the login orchestrator's now: 3 s, before the unlock —
+# ADR-0029. A run by hand never needed it; the network gate below is the witness that matters.)
 def reachable(host: str = "github.com", port: int = 22, timeout: float = 4.0) -> bool:
     """REAL connectivity test — can we actually open a TCP connection to GitHub right now?
     (network-online.target latches active at boot and is blind to a later cable pull.)"""
@@ -271,43 +290,8 @@ def pending_box(pending) -> Panel:
                  border_style="yellow", padding=(0, 1))
 
 
-def _human_size(n: int) -> str:
-    """Bytes → MB/GB for the surfaced line (base-2, labelled MB/GB)."""
-    mib = n / 2**20
-    return f"{mib / 1024:.2f} GB" if mib >= 1024 else f"{mib:.1f} MB"
-
-
-def reap_trash() -> None:
-    """Tidy the Nextcloud desktop-trash — surfaced + best-effort, run every login. The privileged
-    `reap` verb purges the .Trash-<uid> dirs the desktop drops on the rclone mounts (which would
-    otherwise sync to Nextcloud and eat quota), moving them into Nextcloud's OWN server-side trash
-    ('Deleted files', recoverable), and records it in the fleet log. We show what was reclaimed and
-    stay silent when there was nothing (or the reaper isn't present). A reap hiccup must never block
-    the login, so this is fully guarded + time-boxed."""
-    spin = Spinner("dots", style="cyan")
-    try:
-        with Live(row_panel(spin, "tidying the Nextcloud trash…", "nextcloud", "cyan"),
-                  console=console, refresh_per_second=12.5, transient=True):
-            p = subprocess.run(["sudo", "-n", PRIV, "reap"], text=True,
-                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
-        out = p.stdout
-    except Exception:
-        return
-    line = next((ln for ln in out.splitlines() if ln.startswith("REAPED")), "")
-    parts = line.split("\t")
-    if len(parts) < 3:
-        return
-    try:
-        count, byts = int(parts[1]), int(parts[2])
-    except ValueError:
-        return
-    if count <= 0:
-        return
-    console.print(box(f"🗑  reclaimed [bold]{_human_size(byts)}[/] · cleared [bold]{count}[/] "
-                      f"trashed file(s) from Nextcloud   [dim]recoverable in Deleted files[/]",
-                      "nextcloud", "cyan"))
-
-
+# (The Nextcloud trash reap that stood here is the login orchestrator's "reap trash" step now —
+# nixsurfer-reap-trash, modules/update-engine.nix — run only once the store is open. ADR-0029.)
 def engine_bump(yes: bool, build_locally: bool) -> None:
     """Self-update, stage 1 (UI half; ADR-0018). Ask root to `prepare`: when the engine
     files changed in the pulled commit, it builds JUST the engine and stages it; we then
@@ -464,7 +448,7 @@ def preflight(yes: bool, build_locally: bool) -> None:
                       "nixsurfer", "cyan" if asked else "yellow"))
     if confirm("  Build it here instead?", default=False):
         return
-    bye(0)
+    bye(ATTENTION)  # consented, not installed: worth the window staying open
 
 
 # ── build progress (apply) ───────────────────────────────────────────────────
@@ -698,10 +682,20 @@ def run_apply(yes: bool, build_locally: bool) -> None:
         # -y consented to the install, not to a reboot: rebooting ends whoever invoked us (an SSH
         # session, an agent) before they can read how it went, so that step stays a person's.
         if not yes and confirm("  Reboot now?", default=True):
-            priv("reboot", capture=False)
-        else:
-            console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
-            bye(0)
+            rrc = priv("reboot", capture=False)[0]
+            if rrc == 0:
+                # The shutdown ends this process. Until it does, this step has not ended, so the
+                # orchestrator starts nothing after it on a machine that is going down.
+                console.print(box("rebooting…", "nixsurfer", "cyan"))
+                time.sleep(REBOOT_GRACE)
+                why = f"the reboot was asked for, and {_dur(REBOOT_GRACE)} later this machine is still up"
+            else:
+                why = f"the reboot was refused (exit {rrc})"
+            console.print(box(f"[yellow]{why}[/] — reboot when you're ready (the new kernel is staged)",
+                              "nixsurfer", "yellow"))
+            bye(ATTENTION)
+        console.print(box("reboot when you're ready (the new kernel is staged)", "nixsurfer", "dim"))
+        bye(ATTENTION)
     else:
         console.print(box("[red]✗ update did not complete[/] — the previous generation is still active "
                           "(details above and in the fleet log)", "nixsurfer", "red"))
@@ -735,7 +729,7 @@ def main() -> None:
 
     if args.resume_apply:
         # We are the freshly staged engine, exec'd mid-run by our predecessor (ADR-0018):
-        # settle/network/check/consent already happened — continue straight with the install.
+        # network/check/consent already happened — continue straight with the install.
         console.print(box("[bold]update engine refreshed[/] — continuing the installation", "nixsurfer", "cyan"))
         run_apply(args.yes, args.build_locally)
         return
@@ -744,11 +738,8 @@ def main() -> None:
     if fl:
         console.print("  " + fl)
 
-    settle(SETTLE_SECS)
     if not wait_online(NET_TIMEOUT):
-        bye(0)
-
-    reap_trash()  # surface + ledger the Nextcloud desktop-trash cleanup (best-effort, every login)
+        bye(UNCHECKED)
 
     status, short, subject, pending = check()
 
@@ -757,11 +748,12 @@ def main() -> None:
         console.print(box(f"[green]✓ up to date with main[/]   [dim]{short}[/]", "nixsurfer", "green"))
         if pending:
             console.print(pending_box(pending))
-        bye(0, secs=20 if pending else 5)  # a notice someone has to act on outlasts the 5 s goodbye
+        # a notice someone has to act on keeps the window: flagged, and alone it outlasts the 5 s goodbye
+        bye(ATTENTION if pending else 0, secs=20 if pending else 5)
     if status == "offline":
         console.print(box("[yellow]offline[/] — can't reach GitHub right now. Skipping; it'll retry next login.",
                           "nixsurfer", "yellow"))
-        bye(0)
+        bye(UNCHECKED)
     if status == "error":
         console.print(box("[red]update check failed[/] — see the messages above; will retry next login",
                           "nixsurfer", "red"))
@@ -775,7 +767,7 @@ def main() -> None:
         console.print("  Install now? [bold cyan]yes[/] [dim](-y)[/]")
     elif not confirm("  Install now?", default=True):
         console.print(box("skipped — it'll be offered again next login", "nixsurfer", "dim"))
-        bye(0)
+        bye(DECLINED)
 
     engine_bump(args.yes, args.build_locally)  # may exec into a newer engine, which resumes right above (ADR-0018)
     run_apply(args.yes, args.build_locally)

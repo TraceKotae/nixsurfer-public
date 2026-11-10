@@ -28,7 +28,8 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 | `configuration.nix` | systemd-boot, KDE Plasma 6/Wayland, German keyboard, NetworkManager, **hardened** users/SSH, NetBird, zram. |
 | `hardware-configuration.nix` | Kernel modules, Intel microcode, platform (hand-authored from a live audit). |
 | `disko.nix` | Disk layout — wipes the NVMe and creates the ESP + btrfs subvolumes (no encryption). |
-| `modules/update-engine.nix` | The only bespoke code: the login-triggered update engine (ADR-0003/0004/0007). |
+| `modules/boot-orchestrator.nix`, `.py` | The login: NixMain's orchestrator over this machine's steps — unlock, update, vault entries, trash reap (ADR-0029). |
+| `modules/update-engine.nix` | The login-triggered update engine (ADR-0003/0004/0007), and the trash-reap step. |
 | `modules/credential-store.nix` | The LUKS2 credential store a YubiKey touch opens after login, and `nixsurfer-unlock` (ADR-0022). |
 | `modules/flatpak.nix` | The one Flathub app (the Bambu slicer) and the wiring that keeps Flathub out of activations (ADR-0024). |
 | `modules/obsidian-vault.nix` | Obsidian in vault sessions, as on NixMain: the Nextcloud desktop client, `vault-sync`, the session unit (ADR-0028). |
@@ -46,8 +47,8 @@ protecting (ADR-0022), so the disk stays unencrypted and the things that open th
 LUKS2 file that one YubiKey touch opens after login, bind-mounted in place over the paths
 programs already use — and nothing on the disk opens a box or a secret without it
 (`modules/credential-store.nix`). No key plugged in means no mesh, no `~/.ssh` and no forge
-token; `nixsurfer-unlock` runs first in the login terminal and opens all of them with one
-touch. The store closes when the machine reboots. Its recovery key lives only in manamesh
+token; `nixsurfer-unlock` is the login's first step: with a key plugged in it asks, and opens all
+of them with one touch. The store closes when the machine reboots. Its recovery key lives only in manamesh
 (`secrets/nixsurfer-store.yaml`); losing both YubiKeys is that repo's break-glass problem.
 Since ADR-0028 KWallet lives there too, so a Brave started before the touch cannot read its
 cookie key — as on NixMain.
@@ -86,10 +87,18 @@ local folder `~/Nextcloud`, which is the on-demand mount — with the account's 
 
 ## How updates work (day-2)
 
-There is **no unattended daemon**. At every login a terminal opens and runs
-`nixsurfer-login`:
+There is **no unattended daemon**. At every login a fullscreen terminal opens the **boot
+orchestrator** — NixMain's contract over this machine's steps (ADR-0029; NixMain's is zaneyos ADR
+0001). After a 3 s settle it runs **unlock** (the credential store: with a YubiKey plugged in it asks
+first; with none it is skipped), **update**, **vault entries** and **reap trash**, which needs the
+store and is skipped without it. Each step is a program of its own, and its exit code says ok,
+flagged, skipped or failed. The window keeps only what needs you: it closes by itself after a clean
+login and otherwise waits for Enter. Every run is a line in
+`~/.local/state/boot-orchestrator/runs.jsonl`.
 
-1. waits for the network (≤5 min),
+The update step, `nixsurfer-update`:
+
+1. waits for the network (≤1 min),
 2. `git pull`s this repo (read-only key) into `/var/lib/nixsurfer/repo` — and, on the same
    connection, the branches Renovate parks its updates on,
 3. does a **cheap** check — compares the pulled commit to the running
@@ -121,13 +130,15 @@ session, or an agent that reads its output — and grants nothing new. It instal
 stays a person's. It installs a **pre-built** update only: if installing would mean building on the
 tablet, it summons the builder and, unless a kernel is involved, waits up to five minutes for it. If the
 update still is not pre-built it installs nothing and exits **3**; `--build-locally` builds here on
-purpose. The login terminal never passes `-y`.
+purpose. The login never passes `-y`. Its other exit codes are the orchestrator's, by hand too: **0**
+nothing outstanding · **10** something to look at (waiting upstream, a staged kernel, an update not
+yet pre-built) · **11** declined · **12** could not check (offline) · **1** failed.
 
 **Package updates** (nixpkgs, security) ride the same path: a weekly **Renovate** GitHub Action bumps
 `flake.lock`, opens a PR and merges it once its check is green (ADR-0015), and the next login offers
 whatever is on `main` like any other commit. Green means the system *evaluates* — every package it
 would build is worked out, none is built — since #99 merged green over a package nixpkgs had removed
-(brave, 2026-11-06) and every install after it failed on the tablet. The login terminal shows a freshness line — `packages N days old …` — which goes loud past two
+(brave, 2026-11-06) and every install after it failed on the tablet. The update step shows a freshness line — `packages N days old …` — which goes loud past two
 missed weeks instead of promising a cadence it cannot observe. The same producer keeps `claude-code`
 pinned ahead of nixpkgs: a custom manager bumps the version marker in `configuration.nix`, a post-upgrade
 task rewrites its digest, and `flake check` builds the pin before the PR can merge. Renovate's window is

@@ -3,17 +3,19 @@
 # Two halves — their sources + packaging live in ./engine-package.nix so the self-bump
 # (ADR-0018) can build them standalone via `nix build .#engine`, without a full
 # nixosConfiguration eval:
-#   • nixsurfer-update       — USER-facing Python/Rich orchestrator (modules/nixsurfer-update.py),
-#                              autostarted at every Plasma login and runnable by hand. Owns the UX:
-#                              a 10s boot-settle countdown, a network gate, what is waiting UPSTREAM
-#                              of main (ADR-0025), the consent prompt, the post-consent engine
-#                              self-bump (relaunches itself into a changed engine via --resume-apply),
-#                              the pre-built question (`plan`: ask the builder and come back, or
-#                              build here — ADR-0025), a live build view (progress bar +
-#                              download/compile stats parsed from the internal-json feed on the
-#                              wrapper's stdout), and a sleep-to-close (no blocking `read`).
+#   • nixsurfer-update       — the USER-facing half, Python/Rich (modules/nixsurfer-update.py): the
+#                              login orchestrator's "update" step (modules/boot-orchestrator.nix,
+#                              ADR-0029), and runnable by hand. Owns the UX: a network gate, what is
+#                              waiting UPSTREAM of main (ADR-0025), the consent prompt, the post-consent
+#                              engine self-bump (relaunches itself into a changed engine via
+#                              --resume-apply), the pre-built question (`plan`: ask the builder and
+#                              come back, or build here — ADR-0025), and a live build view (progress
+#                              bar + download/compile stats parsed from the internal-json feed on the
+#                              wrapper's stdout). Its exit code is the orchestrator's contract: 0
+#                              nothing outstanding · 10 something to look at · 11 declined · 12 could
+#                              not check · 1 failed (3 under -y: not pre-built, nothing installed).
 #                              `-y` moves the consent from the prompt to the command line, for a run
-#                              with no terminal (SSH, an agent); the login autostart never passes it.
+#                              with no terminal (SSH, an agent); the login never passes it.
 #                              Style mirrors ~/zaneyos/modules/home/nc-repo-sync.py.
 #   • nixsurfer-update-priv  — ROOT wrapper (sudo NOPASSWD), verbs check|prepare|plan|apply|reboot|reap,
 #                              doing every privileged step: the git pull with the read-only deploy
@@ -42,26 +44,43 @@ let
   };
   inherit (engine) nixsurfer-update nixsurfer-update-priv;
 
-  # What the login terminal runs: cfg.preLaunch first when one is set (the credential store's
-  # unlock, ADR-0022 — the store has to open before anything asks for a token), then the
-  # orchestrator. The pre-command's exit code never stops the update run, but a REFUSAL is said
-  # out loud: a bare `|| true` would turn "refused to open over a dirty mountpoint" into silence.
-  loginSession = pkgs.writeShellScript "nixsurfer-login-session" ''
-    ${lib.optionalString (cfg.preLaunch != null) ''
-      rc=0; ${cfg.preLaunch} || rc=$?
-      if [ "$rc" = 1 ]; then
-        printf '\n  ⚠ the pre-launch step REFUSED (exit 1) — read the panel above before continuing.\n\n'
+  # The login orchestrator's "reap trash" step (ADR-0029): the priv `reap` verb, surfaced. The verb
+  # moves the desktop's .Trash-* dirs on the Nextcloud mount into Nextcloud's own Deleted files and
+  # ledgers the reclaim; this prints one static line from its totals — the orchestrator captures it —
+  # and lets the verb's own stderr through. 10 = something was reaped (kept on screen, so the reclaim
+  # is seen) · 0 = nothing reaped · 1 = the verb failed, ran past 120 s, or said nothing readable.
+  # Until ADR-0029 the user half ran the verb at every login, store open or not, and with the store
+  # closed it reported nothing at all: the reaper could not read the app password, skipped, and
+  # totalled zero. The orchestrator now runs it only once the unlock has opened the store.
+  # Not part of the engine package: it only calls the verb, and changing it bumps nothing (ADR-0018).
+  reapTrash = pkgs.writeShellApplication {
+    name = "nixsurfer-reap-trash";
+    runtimeInputs = [ pkgs.coreutils ];
+    text = ''
+      # sudo from the session PATH (/run/wrappers/bin); the argv is the sudoers rule's, exactly
+      rc=0
+      out=$(timeout 120 sudo -n /run/current-system/sw/bin/nixsurfer-update-priv reap) || rc=$?
+      if [ "$rc" -ne 0 ]; then
+        printf '   the reap verb failed (exit %s)\n' "$rc"
+        exit 1
       fi
-    ''}
-    exec ${nixsurfer-update}/bin/nixsurfer-update
-  '';
-
-  # Autostart launcher: wait for the Plasma session to settle, then open the fullscreen terminal
-  # running the login session (which closes itself when done).
-  loginLauncher = pkgs.writeShellScript "nixsurfer-update-login" ''
-    sleep ${toString cfg.launchDelaySeconds}
-    exec ${cfg.terminal} ${loginSession}
-  '';
+      files="" bytes=""
+      while IFS=$'\t' read -r tag f b; do
+        case "$tag" in
+          REAPED) files=$f bytes=$b ;;
+          REAP-SKIPPED) printf '   \033[2mno reaper on this system — nothing to do\033[0m\n'; exit 0 ;;
+        esac
+      done <<< "$out"
+      case "$files" in ""|*[!0-9]*) printf '   the reap verb said nothing readable: %s\n' "$out"; exit 1 ;; esac
+      case "$bytes" in ""|*[!0-9]*) bytes=0 ;; esac
+      if [ "$files" -gt 0 ]; then
+        printf '   \033[32m🗑\033[0m reclaimed %s · cleared %s trashed file(s) from Nextcloud   \033[2mrecoverable in Deleted files\033[0m\n' \
+          "$(numfmt --to=iec --suffix=B "$bytes")" "$files"
+        exit 10
+      fi
+      printf '   \033[2mnothing reaped\033[0m\n'
+    '';
+  };
 
 in {
   # NOTE (ADR-0018): the self-bumped standalone engine builds with enginePkgs.defaults —
@@ -106,38 +125,16 @@ in {
         user's say-so when `plan` finds an update that is not pre-built. "" = nothing to ask.
       '';
     };
-    terminal = lib.mkOption {
-      type = lib.types.str; default = "${pkgs.kitty}/bin/kitty --start-as=fullscreen --";
-      description = ''
-        Terminal + arg prefix that runs nixsurfer-update at login. kitty is used because it opens
-        fullscreen with focus and CLOSES when the script exits (so the update window disappears when
-        done) — behaviour the desktop's default terminal didn't give us cleanly.
-      '';
-    };
-    launchDelaySeconds = lib.mkOption {
-      type = lib.types.int; default = 3;
-      description = ''
-        Seconds to wait before opening the update window, so the Plasma session finishes its
-        login transition first — otherwise the window can open before the desktop is ready.
-      '';
-    };
-    preLaunch = lib.mkOption {
-      type = lib.types.nullOr lib.types.str; default = null;
-      description = ''
-        Command run in the login terminal BEFORE the orchestrator. Not an engine setting — the
-        engine never sees it — so it takes effect at the switch that sets it. Used by
-        modules/credential-store.nix for nixsurfer-unlock (ADR-0022): the store has to open
-        before anything asks for a token. Its exit code never stops the update run; a refusal
-        (exit 1) is called out instead of swallowed.
-      '';
-    };
   };
 
   config = lib.mkIf cfg.enable {
     environment.systemPackages = [
-      nixsurfer-update nixsurfer-update-priv
-      pkgs.kitty pkgs.git pkgs.jq pkgs.nix-output-monitor
+      nixsurfer-update nixsurfer-update-priv reapTrash
+      pkgs.git pkgs.jq pkgs.nix-output-monitor
     ];
+    # Built by a flake check (shellcheck runs at build time): `flake check` only evaluates the system,
+    # so a broken step script would otherwise first fail the device's own build.
+    system.build.nixsurferReapTrash = reapTrash;
 
     # Pin GitHub's host keys so StrictHostKeyChecking=yes has an authoritative match (fail closed
     # on key change). Copied from manamesh/modules/deploy-pull.nix.
@@ -174,19 +171,7 @@ in {
 
     systemd.tmpfiles.rules = [ "d ${cfg.workDir} 0700 root root - -" ];
 
-    # Open a terminal running nixsurfer-update at EVERY Plasma login (per-user, as daniel). KDE only
-    # honours autostart entries whose OnlyShowIn names KDE — a GNOME value here would SILENTLY skip
-    # the updater, so the whole engine would never fire. (XDG_CURRENT_DESKTOP=KDE in a Plasma session,
-    # regardless of GDM being the display manager.) See ADR-0014.
-    environment.etc."xdg/autostart/nixsurfer-update.desktop".text = ''
-      [Desktop Entry]
-      Type=Application
-      Name=nixsurfer update
-      Comment=Check for and install system updates (consented)
-      Exec=${loginLauncher}
-      Terminal=false
-      OnlyShowIn=KDE;
-      NoDisplay=true
-    '';
+    # The login runs no part of the engine directly: modules/boot-orchestrator.nix opens the login
+    # window, and nixsurfer-update and nixsurfer-reap-trash are two of its steps (ADR-0029).
   };
 }

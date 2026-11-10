@@ -1,23 +1,31 @@
 """nixsurfer-unlock — open nixsurfer's credential store with one YubiKey touch (ADR-0022).
 
-Runs first in the login terminal, ahead of the update engine, and by hand any time after.
-The store is a LUKS2 file opened through a YubiKey's FIDO2 side and mounted in
-place over the directories that hold credentials; NetBird starts with it. What the store holds
-and how it mounts is declared in modules/credential-store.nix — this program asks systemd for
-the target and reports what it did. Every name it uses arrives from that module through the
-environment, so no path or unit name is spelled twice.
+The login orchestrator's first step (modules/boot-orchestrator.py, with --ask), vault-sync's when
+a vault is picked with the store closed, and by hand any time. The store is a LUKS2 file opened
+through a YubiKey's FIDO2 side and mounted in place over the directories that hold
+credentials; NetBird starts with it. What the store holds and how it mounts is declared in
+modules/credential-store.nix — this program asks systemd for the target and reports what it did.
+Every name it uses arrives from that module through the environment, so no path or unit name is
+spelled twice.
 
-Deliberately unlike NixMain's (zaneyos modules/core/credential-store): no wait loop for a key.
-On a tablet the key being plugged in IS the intent — no key means an ordinary keyless login, not
-a problem to wait out. Since ADR-0028 KWallet lives in the store, and its daemons start at login,
-before the store — so, as NixMain does with its keyring, a fresh open stops them (only processes
-that are KWallet's) and wakes fresh ones over D-Bus, which read the wallet in the store.
+Unlike NixMain's (zaneyos modules/core/credential-store), no wait loop for a key: on a tablet the
+key being plugged in IS the intent — no key means an ordinary keyless login, not a problem to wait
+out, and it is never asked about. With a key in, --ask asks first, as NixMain's does (ADR-0029):
+y or Enter unlocks, n leaves the store closed, and an attempt that did not open it asks again — so a
+login nobody is watching waits at the question instead of requesting a touch nobody gives (NixMain
+missed it on 3 of 12 boots before it asked: zaneyos ADR 0001). Since ADR-0028 KWallet lives in the
+store, and its daemons start at login, before the store — so, as NixMain does with its keyring, a
+fresh open stops them (only processes that are KWallet's) and wakes fresh ones over D-Bus, which
+read the wallet in the store.
 
-Exit codes:
+Exit codes (the login orchestrator's contract, ADR-0029):
   0   the store is open — now, or it already was
-  2   no YubiKey attached, so the store stays closed. A normal login; nothing is wrong
-  1   refused — a plain-disk mountpoint is not empty or could not be read (a credential may
-      have been written to the plain disk), or systemd could not open the store
+  10  open, but something around it needs a look, named on screen: a unit that did not start, the
+      wallet not listed, a mountpoint not immutable
+  2   the store stays closed, and that is fine: no YubiKey attached (a normal login; nothing is
+      wrong), or n at the question. The orchestrator skips every step that needs the store
+  1   refused — a plain-disk mountpoint is not empty or could not be read (a credential may have
+      been written to the plain disk) — or, without --ask, systemd could not open the store
 """
 from __future__ import annotations
 
@@ -25,7 +33,9 @@ import argparse
 import os
 import subprocess
 import sys
+import termios
 import time
+import tty
 
 from rich import box
 from rich.align import Align
@@ -77,6 +87,31 @@ def box_panel(text: str, title: str, border: str) -> Panel:
 
 def say(glyph: str, style: str, msg: str) -> None:
     console.print(Text.from_markup(f"   [{style}]{glyph}[/] {msg}"))
+
+
+def ask(question: str) -> bool:
+    """One keypress, as long as it takes: y or Enter → True, n → False; other keys are ignored,
+    and keys pressed before the question do not answer it. False without a terminal to ask on.
+    NixMain's (zaneyos nixmain-unlock.py)."""
+    if not sys.stdin.isatty():
+        say("⏭", "grey50", "no terminal to ask on")
+        return False
+    console.print(Text.from_markup(f"   [bold {ACCENT}]?[/] {question}  "
+                                   "[dim]y / Enter = unlock · n = continue without it[/]  "), end="")
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    try:
+        termios.tcflush(fd, termios.TCIFLUSH)
+        while True:
+            key = os.read(fd, 1).lower()
+            if key in (b"y", b"\r", b"\n", b"n", b""):  # b"" = the terminal went away
+                break
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    yes = key in (b"y", b"\r", b"\n")
+    console.print(Text("yes" if yes else "no", style="bold"))
+    return yes
 
 
 def is_open() -> bool:
@@ -203,13 +238,19 @@ def restart_wallet() -> list[str]:
 
 
 def finish(notes: list[str]) -> int:
+    """10 when there is anything to look at — each note is on screen — else 0."""
     for n in notes:
         say("↑", "yellow", n)
-    return 0
+    return 10 if notes else 0
 
 
 def main() -> int:
-    argparse.ArgumentParser(description="open nixsurfer's credential store (ADR-0022)").parse_args()
+    ap = argparse.ArgumentParser(description="open nixsurfer's credential store (ADR-0022)")
+    ap.add_argument("--ask", action="store_true",
+                    help="with a YubiKey plugged in, ask first (y / Enter unlocks, n leaves the store "
+                         "closed: exit 2) and ask again after an attempt that did not open it — the "
+                         "login orchestrator's way. With no key nothing is asked")
+    args = ap.parse_args()
 
     if is_open():
         console.print(header())
@@ -221,18 +262,30 @@ def main() -> int:
         say("·", "dim", "no YubiKey — the credential store stays closed (nixsurfer-unlock opens it)")
         return 2
     console.print(header())
-    if found is None:
-        say("↑", "yellow", "could not list FIDO2 devices — trying to open anyway")
+    question = "unlock the credential store now?"
+    while True:
+        if args.ask and not ask(question):
+            say("⏭", "grey50", "the store stays closed — nixsurfer-unlock opens it")
+            return 2
+        question = "try again?"
+        if found is None:
+            say("↑", "yellow", "could not list FIDO2 devices — trying to open anyway")
 
-    refused, warned = check_mountpoints()
-    if refused:
-        console.print(box_panel("\n".join(refused), "refused — a plain-disk mountpoint is not clean", "red"))
-        say("✗", "red", "something may have written a credential to the plain disk: "
-            "see ADR-0022, clear the path, then run nixsurfer-unlock again")
-        return 1
+        refused, warned = check_mountpoints()
+        if refused:
+            console.print(box_panel("\n".join(refused), "refused — a plain-disk mountpoint is not clean", "red"))
+            say("✗", "red", "something may have written a credential to the plain disk: "
+                "see ADR-0022, clear the path, then run nixsurfer-unlock again")
+            return 1
 
-    if not open_store():
-        return 1
+        if open_store():
+            break
+        if not args.ask:
+            return 1
+        found = key_present()  # the key may have gone with the attempt: no key is still no question
+        if found is False:
+            say("·", "dim", "the YubiKey is gone — the credential store stays closed")
+            return 2
     say("✓", "green", "store open")
     # before the user units: the desktop client reads its login from the wallet when it starts
     wallet = restart_wallet() if os.path.ismount(WALLET_DIR) else [f"{WALLET_DIR} is not mounted"]

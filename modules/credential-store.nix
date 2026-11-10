@@ -5,7 +5,7 @@
 # identity, the Nextcloud app password and, since ADR-0028, KWallet with the desktop client's login
 # in it — lives in ONE LUKS2 file, opened with a FIDO2 touch after login and
 # mounted IN PLACE over the directories programs already use. Nothing opens it at boot:
-# `nixsurfer-unlock` runs first in the login terminal, ahead of the update engine.
+# `nixsurfer-unlock --ask` is the login orchestrator's first step, ahead of the update (ADR-0029).
 #
 # The mechanism is NixMain's (zaneyos ADR-0006), re-derived rather than copied (ADR-0001), with no
 # wait loop for a key. KWallet's daemons start at login, before the store, so nixsurfer-unlock
@@ -199,9 +199,8 @@ in
     # daemon entirely — and root is who the update engine builds as.
     systemd.tmpfiles.rules = [ "d /var/lib/nix-build 0755 root root - -" ];
     nix.settings.build-dir = "/var/lib/nix-build";
-    # nixsurfer-unlock runs first in the login terminal (modules/update-engine.nix preLaunch).
+    # On the PATH, where the login orchestrator's unlock step finds it (modules/boot-orchestrator.py).
     environment.systemPackages = [ unlock ];
     system.build.nixsurferUnlock = unlock; # built by a flake check: a broken unlock keeps the store shut
-    nixsurfer.updateEngine.preLaunch = "${unlock}/bin/nixsurfer-unlock";
   };
 }

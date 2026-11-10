@@ -54,6 +54,10 @@
         # The login-triggered local update engine (ADR-0003/0004/0007).
         ./modules/update-engine.nix
 
+        # The login sequence: NixMain's orchestrator contract over this machine's own steps — the
+        # unlock, the consented update, the vault entries, the trash reap (ADR-0029).
+        ./modules/boot-orchestrator.nix
+
         # The credential store: one LUKS2 file a YubiKey touch opens after login, bind-mounted
         # in place over ~/.ssh, glab's and gh's tokens and the mesh identity. Takes NetBird off boot.
         # See ADR-0022.
@@ -116,6 +120,10 @@
     # passes flake8 — or an unlock that does not build — would otherwise first fail on the device.
     checks.x86_64-linux.obsidian-vault = self.nixosConfigurations.nixsurfer.config.system.build.obsidianVault;
     checks.x86_64-linux.nixsurfer-unlock = self.nixosConfigurations.nixsurfer.config.system.build.nixsurferUnlock;
+    # ...and the login orchestrator that runs them, with its one step that lives in no package above —
+    # the trash reap (ADR-0029): a broken one would first fail at a login, or in the device's build.
+    checks.x86_64-linux.boot-orchestrator = self.nixosConfigurations.nixsurfer.config.system.build.bootOrchestrator;
+    checks.x86_64-linux.nixsurfer-reap-trash = self.nixosConfigurations.nixsurfer.config.system.build.nixsurferReapTrash;
 
     # ...and BUILDS the claude-code pin (the overlay in configuration.nix) — which is the thing that
     # lets Renovate automerge its own bumps of that pin: the custom manager rewrites the version
