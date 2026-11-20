@@ -667,10 +667,10 @@
   nixpkgs.overlays = [
     (_final: prev: {
       claude-code = prev.claude-code.overrideAttrs (_old: rec {
-        version = "2.1.323"; # CLAUDE_CODE_VERSION
+        version = "2.1.329"; # CLAUDE_CODE_VERSION
         src = prev.fetchurl {
           url = "https://downloads.claude.ai/claude-code-releases/${version}/linux-x64/claude";
-          hash = "sha256-YE0ppoaUCRBrahEQva3Mi3LoZUpahl0jJY+TimluNI4="; # CLAUDE_CODE_SHA256
+          hash = "sha256-MOJyTirssb9dyfMTCQGvtxxfoikFHBkKbXrZr/Y3jW0="; # CLAUDE_CODE_SHA256
         };
       });
     })
