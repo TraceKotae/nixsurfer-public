@@ -51,7 +51,8 @@ token; `nixsurfer-unlock` is the login's first step: with a key plugged in it as
 of them with one touch. The store closes when the machine reboots. Its recovery key lives only in manamesh
 (`secrets/nixsurfer-store.yaml`); losing both YubiKeys is that repo's break-glass problem.
 Since ADR-0028 KWallet lives there too, so a Brave started before the touch cannot read its
-cookie key — as on NixMain.
+cookie key — as on NixMain — and an Element started before it cannot read the key to its Matrix
+login (it offers to clear its data: answer No, the default). Start both after the unlock.
 
 ## Obsidian vaults (ADR-0028)
 

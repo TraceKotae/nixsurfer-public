@@ -578,6 +578,27 @@
     # ADR-0024) — not a hand-pinned src like claude-code's, because Discord ships no stable URL
     # shape worth pinning.
     discord                                 # chat (unfree)
+    # Matrix, for the estate's own homeserver and the reason it is here: obsidianai, the vault
+    # assistant Daniel chats with by text and voice, answers in Matrix rooms (manamesh
+    # app/obsidianai). Element Desktop is the client manamesh's app/matrix README names for a
+    # desktop, beside Element X on the phone. It is free, so cache.nixos.org has it pre-built, and
+    # its wrapper adds the Wayland flags off NIXOS_OZONE_WL above, as discord's does. That README
+    # also sets a floor: the Element Call bundled with 1.12.18 crashes once an Element X participant
+    # joins; 26.05 carried 1.12.33 the day this landed. matrix.manamesh.org answers only on the
+    # mesh (it does from here, measured 2026-11-20), so Element connects once the store has opened
+    # the mesh.
+    #
+    # Its login is behind the touch, and that decides when to start it. Element keeps its access
+    # token encrypted on the plain disk under a key it stores through Electron's safeStorage, which
+    # on Plasma 6 is KWallet (measured 2026-11-20: "Using storage mode 'encrypted' with backend
+    # 'kwallet6'") — and KWallet lives in the store (ADR-0028). So, like Brave, it starts after the
+    # unlock. Started before, it cannot read that key, and by its code (not yet seen here) it asks
+    # "Failed to load database — Clear data and reload?": No, the default, quits and keeps the
+    # session for a start after the unlock; Yes signs it out. Its own setting "Open Element when you
+    # log in to your computer" is off by default and stays off — it would start Element before the
+    # touch at every login; an Element that starts with the store would be a user unit in
+    # nixsurfer.credentialStore.userUnits, the desktop client's way (modules/obsidian-vault.nix).
+    element-desktop                         # Matrix client: obsidianai, on the estate's homeserver
     # Office suite (Qt6 VCL → native KDE theming/dialogs). DICPATH is baked into the wrapper
     # because GDM's Wayland session never sources /etc/set-environment, so NIX_PROFILES —
     # which the stock wrapper scans for share/hunspell — is absent from the session env
