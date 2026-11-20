@@ -33,11 +33,12 @@ folder it is asked to open, so a stray is left out of git and notified (VAULT_DI
 Two machines commit the vaults, NixMain and nixsurfer, and Nextcloud brings each
 one's files to the other before git brings its commits. So a two-way run first
 takes in what origin already has (absorb_origin): a file that already holds
-origin's version is not a change of this machine's, and only what is left is
-committed. A history that diverged anyway is merged; only a conflict git cannot
-resolve goes to a branch for a hand. The Nextcloud client's own files never reach
-git (CLIENT_FILES), and a folder Nextcloud brought without its .git gets one from
-the origin its marker names (--attach).
+origin's version, or one origin had on the way to it, is not a change of this
+machine's, and only what is left is committed. A history that diverged anyway is
+merged; only a conflict git cannot resolve goes to a branch for a hand. The
+Nextcloud client's own files never reach git (CLIENT_FILES), and a folder
+Nextcloud brought without its .git gets one from the origin its marker names
+(--attach).
 
 A COPY OF THIS FILE runs on NixMain: github.com/TraceKotae/TracesZaneyOS,
 modules/home/nc-repo-sync.py. Both machines commit to the same vault repos under these
@@ -598,9 +599,15 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
     untracked file in the way of the merge (fired 2026-10-29: the reconcile's stash pop then
     failed, "already exists, no checkout"). For each path origin changed since HEAD, the file
     here holds origin's version (delivered), still holds HEAD's (not delivered yet: written
-    from origin now), or neither (changed on both sides). Only when HEAD is an ancestor of
-    origin and no path changed on both sides; then HEAD moves to origin and the delivered
-    files stay as they are. Otherwise nothing is touched, and the commit and merge decide."""
+    from origin now), holds one origin had on the way (delivered by a machine that was behind
+    itself: written from origin too), or one origin never had (changed on both sides). Only
+    when HEAD is an ancestor of origin and no path changed on both sides; then HEAD moves to
+    origin and the delivered files stay as they are. Otherwise nothing is touched, and the
+    commit and merge decide.
+
+    A version origin had on the way can also sit in a path origin ended as HEAD has it: a job
+    it queued and then moved on, a note it wrote and deleted again. That file is put back to
+    origin's version as well; any other change in such a path is this machine's, and stays."""
     cd, target = str(repo.path), f"origin/{branch}"
     if run("git", "-C", cd, "rev-parse", "-q", "--verify", target, log=False) != 0:
         return True, 0
@@ -619,7 +626,18 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
         if len(m) < 5 or "\n" in p:
             return True, 0
         changed.append((p, None if m[2] == ZERO else m[2], None if m[3] == ZERO else m[3]))
-    files = [p for p, _, _ in changed if (repo.path / p).is_file()]
+    # the paths changed here that origin ended as HEAD has them, each with that one blob (None:
+    # neither has it) — those that hold a file here or nothing, as git would keep them
+    entries = status_entries(repo.path)
+    if entries is None:
+        return False, 0
+    known = {p for p, _, _ in changed}
+    rest = [p for _, p in entries if p not in known and "\n" not in p]
+    rest = sorted({p for p in rest if (repo.path / p).is_file() or not (repo.path / p).exists()})
+    kept = blobs_at(repo, "HEAD", rest)
+    if kept is None:
+        return False, 0
+    files = [p for p in [*known, *kept] if (repo.path / p).is_file()]
     # the blob each file would be, filters applied (LFS gives its pointer, measured)
     rc, hashed = out("git", "-C", cd, "hash-object", "--stdin-paths", stdin_text="".join(f"{p}\n" for p in files))
     hashes = hashed.split()
@@ -627,9 +645,11 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
         return False, 0
     here = dict(zip(files, hashes))
     # a file origin stopped tracking and now ignores is untracked there, not deleted: it stays
-    # here as it is, whatever this machine did to it (Obsidian's workspace.json, 2026-10-29)
+    # here as it is, whatever this machine did to it (Obsidian's workspace.json, 2026-10-29) —
+    # and one that neither has and origin ignores was never one of its versions to go back to
     untracked = origin_ignores(repo, target, [p for p, _, o in changed if o is None and p in here])
-    writes, removes, delivered = [], [], 0
+    ignored = origin_ignores(repo, target, [p for p, b in kept.items() if b is None and p in here])
+    writes, removes, delivered, unsure = [], [], 0, []
     for p, h, o in changed:
         t = here.get(p)
         if p in untracked:
@@ -641,8 +661,27 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
         elif t == h:
             (writes if o else removes).append(p)
         else:
+            unsure.append((p, h, o, t))
+    unsure += [(p, b, b, here.get(p)) for p, b in kept.items() if p not in ignored and here.get(p) != b]
+    # neither HEAD's version nor origin's, but one origin had on the way: it came through
+    # Nextcloud from a machine whose tree was at that commit, and is written from origin like a
+    # file not yet delivered (fired 2026-11-20: ObsidianAI wrote a note in the Daily vault twice
+    # more after the version Nextcloud had brought; that one note kept the whole tree out, and
+    # the 132 files Nextcloud had delivered were committed as this machine's and went to a
+    # conflict branch). Only a version origin never had changed on both sides.
+    older = []
+    if unsure:
+        had = versions_between(repo, target, [p for p, _, _, _ in unsure])
+        if had is None:
+            return False, 0
+        both = [p for p, h, o, t in unsure if h != o and t not in had[p]]
+        for p in both:
             logline(f"{repo.name}: {p} changed here and in origin — not taken in, the merge decides")
+        if both:
             return True, 0
+        older = [(p, o) for p, _, o, t in unsure if t in had[p]]
+        for p, o in older:
+            (writes if o else removes).append(p)
     # origin's version written first and HEAD moved last: a run cut off in between leaves files
     # that hold origin's version, which the next run counts as delivered
     for i in range(0, len(writes), 100):
@@ -656,9 +695,53 @@ def absorb_origin(repo: Repo, branch: str) -> tuple[bool, int]:
             d = d.parent
     if run("git", "-C", cd, "reset", "-q", target) != 0:
         return False, 0
+    for p, _ in older:
+        logline(f"{repo.name}: {p} held an older version of origin's — put back to origin's")
     logline(f"{repo.name}: took in origin's {len(changed)} change(s) — {delivered} already here "
             f"(Nextcloud), {len(writes)} written, {len(removes)} removed, {len(untracked)} no longer tracked")
-    return True, len(changed)
+    return True, len(changed) + sum(p in kept for p, _ in older)
+
+
+def blobs_at(repo: Repo, rev: str, paths: list[str]) -> dict[str, str | None] | None:
+    """The blob each of `paths` is at `rev`, None where `rev` lacks it; a path that is something
+    else there (a folder, a submodule) is left out. None when git could not be read."""
+    if not paths:
+        return {}
+    rc, o = out("git", "-C", str(repo.path), "cat-file", "--batch-check",
+                stdin_text="".join(f"{rev}:{p}\n" for p in paths))
+    lines = o.rstrip("\n").split("\n")
+    if rc != 0 or len(lines) != len(paths):
+        return None
+    found: dict[str, str | None] = {}
+    for p, line in zip(paths, lines):
+        if line.endswith(" missing"):
+            found[p] = None
+        elif line.split()[1:2] == ["blob"]:
+            found[p] = line.split()[0]
+    return found
+
+
+def versions_between(repo: Repo, target: str, paths: list[str]) -> dict[str, set[str | None]] | None:
+    """Every version that a commit origin has and HEAD lacks gave each of `paths`: its blob, or
+    None where the commit deleted it. A merge is read against each of its parents, so what a
+    side branch wrote is among them. The whole range is read and the paths picked from it, so
+    no number of paths can outgrow a command line. None when git could not be read."""
+    rc, raw = out("git", "-C", str(repo.path), "log", "--format=", "--raw", "-z", "--no-renames",
+                  "--no-abbrev", "--diff-merges=separate", f"HEAD..{target}")
+    if rc != 0:
+        return None
+    had: dict[str, set[str | None]] = {p: set() for p in paths}
+    fields = raw.split("\0")
+    i = 0
+    while i + 1 < len(fields):
+        m = fields[i].lstrip("\n").split()
+        if len(m) == 5 and m[0].startswith(":"):  # `:<mode> <mode> <blob> <blob> <status>`, its path next
+            if fields[i + 1] in had:
+                had[fields[i + 1]].add(None if m[3] == ZERO else m[3])
+            i += 2
+        else:
+            i += 1
+    return had
 
 
 def origin_ignores(repo: Repo, target: str, paths: list[str]) -> set[str]:

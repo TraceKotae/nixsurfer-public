@@ -162,3 +162,28 @@ path as NixMain. Daniel: *"yes add it - to both nixmain and nixsurfer"*.
   `~/.local/state/obsidian-vault/code-cache-build`, or when none is recorded, so the first session
   after this lands clears the cache from 2026-10-29. A clear that fails refuses the start, with a
   notification and a `sessions.log` line.
+
+## Revision (2026-11-20): a version origin had on the way is origin's too
+
+The Daily vault went to a conflict branch here (`conflict/main-20261120-113216`). Its `.git` was
+117 commits behind origin, and ObsidianAI had written one note three times: Nextcloud had brought
+the first version, and origin had gone on to the third (both measured — the server held the first).
+`absorb_origin` knew a file as origin's version, HEAD's, or neither, took the first version for a
+change on both sides, and so took nothing in: the 132 files Nextcloud had delivered, every one of
+them origin's, were committed as this machine's, and the merge stopped on the note (add/add).
+Nothing in that commit was this machine's, so `main` went back to origin and the branch was
+deleted. The fix is zaneyos ADR 0005's amendment of this date (Daniel: *"lets fix it"*):
+
+- **The copy of `nc-repo-sync.py` changes with NixMain's**, the same hunks, so the copies' `diff`
+  is what it was. A file that holds a version origin had on the way is written from origin's
+  latest — in a path origin changed, and in one it ended as HEAD has it: the briefing pipeline
+  queues a job in `recording-jobs/pending/` at 05:33 and moves it to `done/` at about 07:03, and a
+  tree that synced in between leaves the queued file behind, which the next commit would have
+  queued again. Only a version origin never had keeps the tree out; each file put back is logged
+  by name. The cost: a version restored on purpose — from Nextcloud's history, to undo a bot's
+  edit — is overwritten with origin's latest instead of stopping the run; it is still in git.
+- **Fired in a scratch rig on this machine:** the copy run on a fake tree with a local origin, ten
+  scenarios, 46 checks. The engine before failed the note, both deletion cases, the queued job and
+  a full `--yes` run (a conflict branch, as on the device); this one passes all of them, and still
+  keeps a change made here, a deliberate revert to a version from before HEAD, and a file origin
+  now ignores. A range git cannot read takes nothing in (`fetched: false`).
