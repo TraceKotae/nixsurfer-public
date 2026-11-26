@@ -34,6 +34,7 @@ Flake host: `nixosConfigurations.nixsurfer` — NixOS 26.05, `x86_64-linux`.
 | `modules/flatpak.nix` | The one Flathub app (the Bambu slicer) and the wiring that keeps Flathub out of activations (ADR-0024). |
 | `modules/obsidian-vault.nix` | Obsidian in vault sessions, as on NixMain: the Nextcloud desktop client, `vault-sync`, the session unit (ADR-0028). |
 | `modules/obsidian-vault.py`, `modules/nc-repo-sync.py` | **Copies of NixMain's** (zaneyos `modules/home/`): a fix in one may be needed in the other — change both (ADR-0028). |
+| `modules/slots.nix`, `modules/slots.py` | `slots NAME`: a Claude session in every checkout of a repo, a kitty tab each; `slots.py` is **NixMain's file byte for byte** (zaneyos `modules/home/cli/`): change both, `cmp` them first (ADR-0030). |
 | `keys/nixmain.pub` | NixMain's SSH key, trusted for admin/recovery. |
 
 Surface kernel/firmware/quirks come from `nixos-hardware`'s `microsoft-surface-pro-intel`.
@@ -85,6 +86,22 @@ sudo chattr +i ~/.local/share/kwalletd
 Then switch, log out and in, and give the wallet an empty password in KWallet Manager — the store
 protects it now (Daniel, 2026-10-29). Then the client's first login (its window) — **not** its default
 local folder `~/Nextcloud`, which is the on-demand mount — with the account's root to `~/NCRepoSync`.
+
+## Claude sessions in slots (ADR-0030)
+
+`slots manamesh`, from any terminal: one kitty window with a tab per checkout of manamesh —
+`manamesh`, `manamesh-2`, … in `~/Projects/repos/{forge,gitlab,github}` (`gitlab/NAME` when two hold
+the name) — and each tab keeps `claude --remote-control --effort max` running in its checkout. It is NixMain's slots (zaneyos ADR 0018), its `slots.py` the same file:
+
+- **The store first.** With the credential store closed, `slots NAME` asks for the touch: the forge
+  and git's token for it are in the store. No key, or the touch refused: no window opens.
+- **A fresh session** starts on main at `origin/main`, the checkout put there only when nothing would
+  be lost; a checkout holding work gets a session whose first turn reports it and waits for your word.
+- **The conversation comes back.** Only a clean exit (`/exit`, Ctrl+C twice) ends it: after a closed
+  window, a reboot or a power cut, `slots NAME` resumes each tab's conversation. `/exit`
+  brings a fresh session 5 s later (Enter: now, p: pause, q: close the slot).
+- `slots NAME --status` shows each checkout's tab, session, branch and what it would bring back; every
+  step is a line in `~/.local/state/slots/log`. A new slot: clone the repo beside the others as `NAME-N`.
 
 ## How updates work (day-2)
 

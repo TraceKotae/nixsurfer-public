@@ -81,6 +81,11 @@
         # committed when Obsidian closes. Its two programs are copies of NixMain's (ADR-0028).
         ./modules/obsidian-vault.nix
 
+        # slots: a Claude session in every checkout of a repo, one kitty tab each, as on NixMain —
+        # its slots.py NixMain's file byte for byte; the roots and the store opened first are this
+        # machine's (ADR-0030).
+        ./modules/slots.nix
+
         # Stamp the running config's git revision so the cheap login-time check can compare
         # `git rev-parse HEAD` (pulled) against `nixos-version --json .configurationRevision`.
         # Dirty/unset → "dirty" (never a 40-hex rev) ⇒ the first login prompts once, then
@@ -124,6 +129,8 @@
     # the trash reap (ADR-0029): a broken one would first fail at a login, or in the device's build.
     checks.x86_64-linux.boot-orchestrator = self.nixosConfigurations.nixsurfer.config.system.build.bootOrchestrator;
     checks.x86_64-linux.nixsurfer-reap-trash = self.nixosConfigurations.nixsurfer.config.system.build.nixsurferReapTrash;
+    # ...and slots (ADR-0030): its slots.py is NixMain's, brought over by hand as the whole file.
+    checks.x86_64-linux.slots = self.nixosConfigurations.nixsurfer.config.system.build.slots;
 
     # ...and BUILDS the claude-code pin (the overlay in configuration.nix) — which is the thing that
     # lets Renovate automerge its own bumps of that pin: the custom manager rewrites the version
