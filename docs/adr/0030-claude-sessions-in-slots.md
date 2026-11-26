@@ -1,6 +1,6 @@
 # 30. Claude sessions in slots — NixMain's slots, the same file
 
-- Status: Accepted — decided by Daniel 2026-11-26; not yet run on the device
+- Status: Accepted — decided by Daniel 2026-11-26; validated on the device the same evening (see Validation)
 - Date: 2026-11-26
 - Deciders: Daniel
 - Amends: ADR-0002 (one more program is NixMain's), ADR-0028 (a program shared with NixMain can be
@@ -56,3 +56,24 @@ Daniel's calls, 2026-11-26 (*"1 yes, 2. yes as recommended, 3. a, 4. as recommen
 - Records, the log and the locks are this machine's own: a conversation a tab ran on NixMain does not
   come back here, nor the other way round.
 - A checkout Claude has not run in here asks its trust question once, in its tab.
+
+## Validation (2026-11-26, measured on the device)
+
+Daniel at the tablet, read back from `~/.local/state/slots/log` and the records over SSH:
+
+- **The window:** `slots manamesh` opened one kitty window with five tabs at 19:41:59, the store
+  already open. Each tab fetched and fast-forwarded its main to `origin/main` (155 to 842 commits),
+  and manamesh-2 was switched off `quartz-v5-11-calls`, whose commit was on main; the branch was
+  deleted, its sha in the log. Five fresh sessions started under the ids slots gave them, and every
+  record shows the SessionStart hook reporting: 17–27 s into the first five, which started at once,
+  and within 2 s for the two after them, inside the minute a tab allows before it warns. The managed
+  settings leave the hook alone. `--status` showed each session as its own tab's child.
+- **A clean exit:** an `/exit` ended manamesh-3's session (exit 0 after 51 s) and closed its record,
+  and a fresh session followed 6 s later.
+- **The window closed:** all five tabs logged "tab closed" in the same second and none logged its
+  session's end, so no record closed under them. `slots manamesh` again: manamesh-4, the one with a
+  conversation, resumed it under the same id, the checkout untouched, its hook reporting `resume`;
+  the four nobody wrote to came back as fresh sessions.
+- **Before it landed** (on NixMain): the gate's every exit, with a stand-in unlock; and the flake
+  check built the same `slots.drv` as NixMain's own build, so the program is one store path on both
+  machines. The gate's closed-store branch with a real touch has not run yet: the store was open.
