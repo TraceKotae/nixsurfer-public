@@ -57,3 +57,37 @@ and nothing else on that network. Daniel asked for it *"as locked down as possib
   the top of each package's `etc/sane.d`, so a drop-in never reaches the config directory.
 - **Plain `ipp://` and `http://…/eSCL`.** The smart-home Wi-Fi runs on one key every device there
   holds, and plain traffic on it is readable to whoever holds it; TLS where the printer offers it.
+
+## Revision 2026-11-29 — CUPS keeps the HP's certificate only until it stops
+
+The Consequences say CUPS trusts the printer's own certificate on first use, and that a printer that
+makes a new one refuses the queue until the old one is removed from `/etc/cups/ssl/`. The first half
+holds; the rest does not. Found in manamesh's session #24 of its `lan-topology-rework` goal: read in
+CUPS 2.4.19's source (`scheduler/env.c`, `cups/tls-gnutls.c`, `backend/ipp.c`) and measured on
+NixMain, which builds the same queue from the same NixOS module (its ADR 0009), on 2026-11-29.
+On this machine, read the same day: the same CUPS build as NixMain's (one store path), cups.service
+with `PrivateTmp=yes`, `TempDir /tmp` and `User cups` in `cups-files.conf`, a `client.conf` that sets
+nothing, and `/etc/cups/ssl/` empty. No job had run since cups last started (2026-11-26), so there was
+no copy here to read.
+
+- **Where the copy lives.** The first job keeps the certificate the printer shows, but not in
+  `/etc/cups/ssl/`: that is root's store, and it stays empty. The ipp backend runs as `cups`, cupsd
+  hands it `HOME=/tmp` (its `TempDir`), and libcups keeps a non-root user's copy under
+  `$HOME/.cups/ssl/`. So it is `/tmp/.cups/ssl/192.168.31.7.crt` in cups.service's private `/tmp`
+  (`PrivateTmp=yes`), which systemd throws away whenever the service stops.
+- **How long it holds.** Until cups next stops: every reboot at the latest. The first job after that
+  trusts whatever certificate answers at `192.168.31.7`.
+- **A new certificate.** While the copy is kept, a certificate that differs from it is refused
+  (`cups-pki-invalid`: one that, like the HP's, names only `HPID99FEB.lan` does not pass as valid for
+  the address the queue uses) and the queue stops. It stays stopped through restarts, since CUPS keeps that
+  state in `printers.conf` and `nixsurfer-printer` leaves an existing queue's state alone. Once cups
+  has restarted, resuming the queue (`cupsenable HP_OfficeJet_Pro_9120e`, or Resume in the printer
+  settings) lets the job through and keeps the new certificate. Nothing is removed by hand. Read in
+  the source, not fired.
+
+One more line has aged: since 2026-10-18 the smart-home Wi-Fi gives each device a key of its own,
+bound to its MAC (manamesh ADR-0004 #5), where the Alternatives above describe one key that every device
+there held.
+
+Daniel keeps it so, with no pin that outlives a restart (2026-11-29): *"lets keep it as is, so far i
+have not had issues"*.
