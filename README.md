@@ -1,5 +1,31 @@
 # nixsurfer
 
+> **About this copy.** This is a curated, read-only copy of the private repository that configures
+> nixsurfer, my laptop and second admin station, a device on my self-hosted estate's mesh: its
+> configuration and its history, cut from `main` on 2026-12-04. Every commit but the one on top, this
+> preface, is one of the private repo's, rewritten: its date, author and message are its own, save what
+> was taken out of every commit or replaced in it. Taken out: two handover notes an agent wrote for the
+> sessions of other repositories; two of this repo's decision records, with their rows in the ADR
+> index, which leaves gaps in its numbering; and the session link that closed some messages. Replaced:
+> my name, by my first name, wherever it appears; my email address, by GitHub's no-reply address in the
+> author and committer lines and by a stand-in in the files; the names of a family member's laptops,
+> the MAC address a printer is named after, and the name of one private project's notes vault, by
+> stand-ins; and in messages, the ids of this repo's own commits, by the copy's. Some passages are also
+> shortened. Other commit ids, in the files and in messages, name commits of other repositories or of
+> the private one, and do not resolve here; nor do this repo's pull request numbers (`#NN`), though an
+> `#NN` after an ADR or a task names one of its decisions or sessions. Where a co-author line names
+> Claude, that is the AI assistant I build the estate with (Claude Code). It is here to be read.
+>
+> The estate it belongs to is public as [TraceKotae/manamesh](https://github.com/TraceKotae/manamesh):
+> a task named after manamesh is one on its board, which that copy leaves out but for two goals, and an
+> ADR is one of this repo's own unless it is written with another repository's name — manamesh's, or
+> that of zaneyos, the configuration of my desktop, NixMain, which some files here are copies of —
+> though a few lines leave that to their context. Some lines below have aged, among them the links a
+> reader would follow: the family laptop's repository, linked as `meglaptop` here, is private, archived
+> when that laptop was retired on 2026-10-24; `TraceKotae/nixsurfer` is the private repository this
+> copy is cut from; and `fleet-logs`, `nextcloud-ondemand` and zaneyos (`TracesZaneyOS`) are private,
+> `nextcloud-ondemand`'s code vendored here under `vendor/nextcloud-ondemand/`.
+
 NixOS configuration for **nixsurfer** — a Microsoft Surface Pro 7+ (Intel Core i5-1135G7,
 Tiger Lake), migrated from Arch Linux via
 [`nixos-anywhere`](https://github.com/nix-community/nixos-anywhere) and kept up to date by a
